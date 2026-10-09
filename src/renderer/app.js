@@ -137,7 +137,7 @@ const DRIVE_PLACES = {
 
 const driveState = { stack: [DRIVE_PLACES.root], history: [] };
 const driveCur = () => driveState.stack[driveState.stack.length - 1];
-const isRealFolder = (loc) => loc && loc.id !== 'shared' && loc.id !== 'drives';
+const isRealFolder = (loc) => loc && loc.id !== 'shared' && loc.id !== 'drives' && loc.id !== 'search';
 
 const isDriveDir = (i) => i.mimeType === FOLDER_MIME || (i.mimeType === SHORTCUT_MIME && i.shortcutDetails?.targetMimeType === FOLDER_MIME);
 
@@ -168,6 +168,7 @@ const driveAdapter = {
   async load() {
     if (!S.auth.loggedIn) return [];
     const cur = driveCur();
+    if (cur.id === 'search') return api.drive.search(cur.query);
     return api.drive.list({ id: cur.id, driveId: cur.driveId, resourceKey: cur.resourceKey });
   },
   overlay() {
@@ -201,7 +202,7 @@ const driveAdapter = {
     if (driveState.stack.length > 1) goDrive(driveState.stack.slice(0, -1));
   },
   open(item) {
-    if (isDriveDir(item)) goDrive([...driveState.stack, driveLoc(item)]);
+    if (isDriveDir(item)) goDrive(driveCur().id === 'search' ? [DRIVE_PLACES.root, driveLoc(item)] : [...driveState.stack, driveLoc(item)]);
     else if (item.webViewLink) api.openExternal(item.webViewLink);
   },
   canTransfer: () => S.auth.loggedIn,
@@ -253,6 +254,25 @@ const driveAdapter = {
     return limit ? `Đã dùng ${fmtSize(used)} / ${fmtSize(limit)}` : `Đã dùng ${fmtSize(used)}`;
   },
 };
+
+// Search results are a virtual folder; going back returns to wherever the user was.
+function searchDrive(text) {
+  if (!S.auth.loggedIn) return toast('Hãy kết nối Google Drive trước.', 'error');
+  goDrive([DRIVE_PLACES.root, { id: 'search', query: text, name: `Tìm “${text}”`, icon: 'search' }]);
+}
+
+// From a search result, jump to the folder that contains it.
+async function openContainingFolder(item) {
+  const parent = item.parents && item.parents[0];
+  if (!parent) return toast('Không xác định được thư mục chứa (mục này nằm trong "Được chia sẻ").', 'error');
+  try {
+    const f = await api.drive.get(parent);
+    goDrive([DRIVE_PLACES.root, { id: f.id, name: f.name, driveId: f.driveId || null, resourceKey: f.resourceKey || null }]);
+    setTimeout(() => paneDrive.selectOnly(item.id), 700);
+  } catch (e) {
+    toast(e.message, 'error');
+  }
+}
 
 function goDrive(stack, { push = true } = {}) {
   if (push) driveState.history.push(driveState.stack);
@@ -808,7 +828,7 @@ function openSettings() {
       <label class="check"><input type="checkbox" id="st-md5" ${s.verifyMd5 ? 'checked' : ''} /> Kiểm tra MD5 sau khi tải xuống (phát hiện file hỏng)</label>
       <label class="check"><input type="checkbox" id="st-auto" ${s.autoResume ? 'checked' : ''} /> Tự tiếp tục hàng đợi khi mở app</label>
     </div>
-    <div class="modal-foot"><small style="color:var(--muted)">DriveDock ${esc(S.info.version)}</small><div class="spacer"></div><button class="btn" data-close>Huỷ</button><button class="btn primary" id="st-save">Lưu</button></div>
+    <div class="modal-foot"><small style="color:var(--muted)">DriveDock ${esc(S.info.version)}</small><button class="btn small" id="st-diag" title="Sao chép báo cáo (không chứa mật khẩu hay token) để gửi khi cần hỗ trợ">Sao chép thông tin chẩn đoán</button><div class="spacer"></div><button class="btn" data-close>Huỷ</button><button class="btn primary" id="st-save">Lưu</button></div>
   `);
 
   $('#st-cid', modal).value = s.clientId || '';
@@ -821,6 +841,14 @@ function openSettings() {
   $('#st-we', modal).value = s.windowEnd;
   for (const a of $$('a[data-url]', modal)) a.onclick = () => api.openExternal(a.dataset.url);
 
+  $('#st-diag', modal).onclick = async () => {
+    try {
+      await navigator.clipboard.writeText(await api.diagnostics());
+      toast('Đã sao chép. Dán vào tin nhắn khi báo lỗi (báo cáo không chứa mật khẩu hay token).', 'ok', 6000);
+    } catch (e) {
+      toast(e.message, 'error');
+    }
+  };
   $('#st-import', modal).onclick = async () => {
     try {
       const out = await api.settings.importCredentials();
@@ -1074,6 +1102,7 @@ function driveMenu(e, items) {
   const one = items.length === 1 ? items[0] : null;
   const menu = [];
   if (items.length) {
+    if (one && driveCur().id === 'search') menu.push({ label: 'Mở thư mục chứa', icon: 'folder', run: () => openContainingFolder(one) });
     if (one && isDriveDir(one)) menu.push({ label: 'Mở', icon: 'open', kbd: 'Enter', run: () => driveAdapter.open(one) });
     else if (one && one.webViewLink) menu.push({ label: 'Mở trên trình duyệt', icon: 'open', run: () => api.openExternal(one.webViewLink) });
     menu.push({ label: 'Tải xuống máy', icon: 'download', disabled: !localState.path, run: () => paneDrive.onTransfer(items) });
@@ -1201,6 +1230,7 @@ async function boot() {
     const { loc, stack } = driveDropTarget(target);
     uploadPaths(paths, loc, stack);
   };
+  paneDrive.onSearchEnter = searchDrive;
   paneLocal.onSelect = updateSpine;
   paneDrive.onSelect = updateSpine;
   paneLocal.onContext = localMenu;

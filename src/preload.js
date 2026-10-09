@@ -20,6 +20,7 @@ const on = (channel) => (cb) => {
 
 contextBridge.exposeInMainWorld('api', {
   info: () => call('app:info'),
+  diagnostics: () => call('app:diagnostics'),
   settings: {
     get: () => call('settings:get'),
     set: (patch) => call('settings:set', patch),
@@ -34,6 +35,7 @@ contextBridge.exposeInMainWorld('api', {
   drive: {
     about: () => call('drive:about'),
     list: (where) => call('drive:list', where),
+    search: (text) => call('drive:search', text),
     get: (id, rk) => call('drive:get', id, rk),
     mkdir: (parentId, name) => call('drive:mkdir', parentId, name),
     rename: (id, name) => call('drive:rename', id, name),

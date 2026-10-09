@@ -33,6 +33,7 @@ class Pane {
     this.onContext = null; // (event, items) => void
     this.onFocus = null;
     this.onNavigate = null;
+    this.onSearchEnter = null; // (text) => void: Enter pressed in the search box
     this.onSelect = null; // () => void, after selection or listing changes
 
     this._bind();
@@ -307,7 +308,10 @@ class Pane {
 
     el.addEventListener('keydown', (e) => {
       if (e.target === this.searchInput) {
-        if (e.key === 'Escape') {
+        if (e.key === 'Enter' && this.onSearchEnter && this.searchInput.value.trim()) {
+          e.preventDefault();
+          this.onSearchEnter(this.searchInput.value.trim());
+        } else if (e.key === 'Escape') {
           this.searchInput.value = '';
           this.filter = '';
           this.render();

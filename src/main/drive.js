@@ -242,6 +242,29 @@ class DriveClient {
     return files;
   }
 
+  // Searches by name across My Drive, shared-with-me and shared drives. Drive matches whole words
+  // and prefixes of the name (not accents), so results may differ from the local accent-blind filter.
+  async search(text, { signal, limit = 300 } = {}) {
+    const term = String(text || '').trim().replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+    if (!term) return [];
+    const query = {
+      q: `name contains '${term}' and trashed = false`,
+      pageSize: 100,
+      fields: `nextPageToken,files(${FILE_FIELDS})`,
+      supportsAllDrives: true,
+      includeItemsFromAllDrives: true,
+      corpora: 'allDrives',
+      orderBy: 'folder,name_natural',
+    };
+    const files = [];
+    do {
+      const data = await this.json('/files', { query, signal });
+      files.push(...(data.files || []));
+      query.pageToken = data.nextPageToken;
+    } while (query.pageToken && files.length < limit);
+    return files.slice(0, limit);
+  }
+
   // Follows a shortcut to its target metadata. Returns the file itself if it is not a shortcut.
   async resolveShortcut(file) {
     if (file.mimeType !== SHORTCUT_MIME || !file.shortcutDetails) return file;

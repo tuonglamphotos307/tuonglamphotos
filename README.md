@@ -32,6 +32,7 @@ Phần mềm desktop để **tải xuống / tải lên Google Drive**, ý tư�
 - **Thông báo hệ điều hành**: khi một đợt tải/tải lên kết thúc, DriveDock báo một lần ("12 file đã tải về · 1,4 GB", kèm số file lỗi nếu có), và báo riêng khi một lịch tự động bị lỗi. Chỉ hiện khi cửa sổ không đang được xem; bấm vào thông báo để mở app. Tắt được trong Cài đặt.
 - **Khung giờ chạy hàng đợi** (Cài đặt): chỉ truyền file trong khoảng giờ anh chọn, ví dụ 23:00–06:00 để dùng mạng ban đêm. Ngoài khung giờ, file đang chạy được tạm dừng và giữ nguyên tiến độ, sáng ra tự chạy tiếp.
 - **Giới hạn tốc độ** tải xuống và tải lên riêng biệt, áp dụng tức thì cho các file đang chạy.
+- **Tìm trong toàn bộ Drive**: gõ vào ô tìm kiếm của khung Drive để lọc nhanh thư mục đang mở, rồi nhấn **Enter** để tìm theo tên trên cả Drive của tôi, Được chia sẻ và Bộ nhớ dùng chung. Chuột phải một kết quả để *Mở thư mục chứa*. Kết quả tải xuống được như bình thường. Lưu ý: Drive khớp theo từ và tiền tố của tên, không bỏ dấu tiếng Việt như bộ lọc cục bộ.
 - **Kiểm tra MD5** sau khi tải xuống, phát hiện được file hỏng.
 - **Google Docs / Sheets / Slides** được xuất sang Office (hoặc PDF / OpenDocument), kể cả file lớn quá giới hạn của API export.
 - **Xử lý trùng tên**: tự đổi tên (`ảnh (1).jpg`), bỏ qua, hoặc ghi đè (trên Drive thì tạo phiên bản mới, không tạo file trùng).
@@ -69,6 +70,10 @@ DriveDock dùng OAuth Client của chính anh (miễn phí), nên hạn mức AP
 
 Muốn tải thư mục công khai mà không đăng nhập thì tạo thêm một **API key** (Credentials → Create credentials → API key) và dán vào Cài đặt.
 
+## Báo lỗi
+
+Mở **Cài đặt → Sao chép thông tin chẩn đoán** rồi dán vào tin nhắn. Báo cáo gồm phiên bản, hệ điều hành, cài đặt, trạng thái hàng đợi/lịch và các lỗi gần đây. Báo cáo **không chứa** Client ID/Secret, API key, token đăng nhập, và đường dẫn thư mục người dùng được rút gọn.
+
 ## Phím tắt
 
 | Phím | Tác dụng |
@@ -93,6 +98,7 @@ src/main/        tiến trình chính (Node)
   segmented.js   tải một file lớn bằng nhiều kết nối
   schedule.js    lịch tự động và khung giờ
   notify.js      nội dung thông báo khi xong một đợt
+  diagnostics.js báo cáo chẩn đoán (đã lọc bí mật)
   sync.js        so sánh hai thư mục để đồng bộ
   throttle.js    giới hạn tốc độ
   queue.js       hàng đợi: song song, tạm dừng, thử lại, lưu trạng thái

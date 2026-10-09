@@ -14,6 +14,7 @@ const local = require('./local');
 const { buildPlan } = require('./sync');
 const { Scheduler, inWindow } = require('./schedule');
 const { summarizeBatch, formatBatch } = require('./notify');
+const { ErrorLog, buildReport } = require('./diagnostics');
 const crypto = require('crypto');
 
 if (!app.requestSingleInstanceLock()) {
@@ -37,6 +38,7 @@ let drive;
 let queue;
 let scheduler;
 let quitting = false;
+const errorLog = new ErrorLog();
 let tray = null;
 let trayHintShown = false;
 // Launched by the OS at sign-in (see applyRuntimeSettings): start without showing the window.
@@ -201,6 +203,7 @@ function handle(channel, fn) {
       return { ok: true, data: await fn(...args) };
     } catch (err) {
       console.error(`[${channel}]`, err);
+      errorLog.add(channel, err);
       return { ok: false, error: err.message || String(err), code: err.code || err.reason || null };
     }
   });
@@ -320,6 +323,16 @@ function registerIpc() {
     },
   }));
 
+  handle('app:diagnostics', () => buildReport({
+    version: app.getVersion(),
+    versions: process.versions,
+    settings: settings.get(),
+    auth: auth.status(),
+    stats: queue.stats(),
+    jobs: scheduler.list(),
+    errors: errorLog.items,
+  }));
+
   handle('window:theme', (theme) => {
     const c = CHROME[theme === 'dark' ? 'dark' : 'light'];
     nativeTheme.themeSource = theme === 'dark' ? 'dark' : 'light';
@@ -367,6 +380,7 @@ function registerIpc() {
 
   handle('drive:about', () => drive.about());
   handle('drive:list', (where) => drive.list(where));
+  handle('drive:search', (text) => drive.search(text));
   handle('drive:get', (id, resourceKey) => drive.get(id, resourceKey));
   handle('drive:mkdir', (parentId, name) => drive.createFolder(name, parentId));
   handle('drive:rename', (id, name) => drive.rename(id, name));

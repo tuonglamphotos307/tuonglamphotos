@@ -111,3 +111,21 @@ test('export targets', () => {
   assert.equal(exportTarget('application/vnd.google-apps.spreadsheet', 'pdf')[1], '.pdf');
   assert.equal(exportTarget('application/vnd.google-apps.form'), null);
 });
+
+test('search escapes quotes and backslashes, spans all drives and stops at the limit', async (t) => {
+  const calls = withFetch(t, (url) => {
+    const u = new URL(url);
+    const page = u.searchParams.get('pageToken') ? 2 : 1;
+    const files = Array.from({ length: 100 }, (_, i) => ({ id: `f${page}-${i}`, name: 'x' }));
+    return json({ files, nextPageToken: 'more' });
+  });
+  const { drive } = client();
+  const out = await drive.search(`Nhà "A" o'neil\\b`, { limit: 150 });
+  assert.equal(out.length, 150);
+  assert.equal(calls.length, 2);
+  const u = new URL(calls[0].url);
+  assert.equal(u.searchParams.get('q'), `name contains 'Nhà "A" o\\'neil\\\\b' and trashed = false`);
+  assert.equal(u.searchParams.get('corpora'), 'allDrives');
+  assert.equal(u.searchParams.get('includeItemsFromAllDrives'), 'true');
+  assert.deepEqual(await drive.search('   '), []);
+});
