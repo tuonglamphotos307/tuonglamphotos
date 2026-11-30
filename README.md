@@ -46,7 +46,13 @@ Phần mềm desktop để **tải xuống / tải lên Google Drive**, ý tư�
 
 Mỗi lần có code mới được push, GitHub Actions tự build bản Windows. Vào tab **Actions** của repo → chọn lần chạy mới nhất → tải artifact **DriveDock-windows** (gồm bản cài đặt và bản portable).
 
-### Cách 2: chạy từ mã nguồn
+### Cách 2: chạy trên máy (Windows, không cần GitHub)
+
+1. Cài [Node.js](https://nodejs.org) bản **LTS** (bấm Next cho đến hết).
+2. Giải nén file zip mã nguồn ra một thư mục bất kỳ.
+3. Bấm đúp **`Chay-DriveDock.bat`**. Lần đầu mất vài phút để tải thành phần cần thiết và một gói Electron khoảng 100 MB. Từ lần sau mở ngay. Giữ cửa sổ đen mở trong lúc dùng app; nếu có lỗi, nó hiện ngay ở đó.
+
+### Cách 3: chạy từ mã nguồn bằng dòng lệnh
 
 Cần [Node.js 20+](https://nodejs.org).
 
