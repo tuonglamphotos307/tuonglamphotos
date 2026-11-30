@@ -44,7 +44,6 @@ async function initSchedule() {
     updateScheduleBadge();
     Sched.render && Sched.render();
   });
-  $('#nav-schedule').onclick = () => openScheduleModal();
 }
 
 function openScheduleModal() {

@@ -123,7 +123,6 @@ function goLocal(p, { push = true } = {}) {
   if (localState.history.length > 100) localState.history.shift();
   localState.path = p;
   store.set('localPath', p);
-  highlightNav();
   paneLocal.navigated();
 }
 
@@ -175,10 +174,10 @@ const driveAdapter = {
     if (S.auth.loggedIn) return null;
     return `<div class="empty-card">
       <div class="empty-art"><i></i><i></i><i></i></div>
-      <h3>Đưa Drive của anh vào đây</h3>
-      <p>Đăng nhập một lần để duyệt thư mục, kéo thả để tải lên, và tải cả thư mục về máy.</p>
+      <h3>Drive của anh</h3>
+      <p>Kết nối để duyệt Drive, kéo thả để tải lên và đồng bộ thư mục.</p>
       <button class="btn accent" id="btn-connect"><span data-icon="cloud"></span>Kết nối Google Drive</button>
-      <small>Mở trình duyệt để đăng nhập an toàn với Google.<br />File công khai thì chỉ cần dán link ở thanh trên cùng.</small>
+      <small><b>Chỉ muốn tải link thì không cần kết nối</b>: qua tab <b>Tải xuống từ link</b> và dán link vào là xong.</small>
     </div>`;
   },
   bindOverlay(el) {
@@ -278,7 +277,6 @@ function goDrive(stack, { push = true } = {}) {
   if (push) driveState.history.push(driveState.stack);
   if (driveState.history.length > 100) driveState.history.shift();
   driveState.stack = stack;
-  highlightNav();
   paneDrive.navigated();
 }
 
@@ -390,8 +388,7 @@ function qRow(t) {
     row = document.createElement('div');
     row.className = 'q-row';
     row.innerHTML = `<span class="dir"></span>
-      <div class="src"></div>
-      <div class="dst"></div>
+      <div class="src"><div class="t1"></div><div class="t2"></div></div>
       <div class="st"><span class="pill"></span><small></small></div>
       <div class="num size"></div>
       <div class="bar"><div class="track"><div class="fill"></div></div><span class="pct"></span></div>
@@ -399,7 +396,7 @@ function qRow(t) {
       <div class="num eta"></div>
       <div class="acts"></div>`;
     row._ = {
-      acts: $('.acts', row), dir: $('.dir', row), src: $('.src', row), dst: $('.dst', row),
+      acts: $('.acts', row), dir: $('.dir', row), t1: $('.t1', row), t2: $('.t2', row),
       pill: $('.pill', row), note: $('.st small', row), size: $('.size', row),
       fill: $('.fill', row), pct: $('.pct', row), speed: $('.speed', row), eta: $('.eta', row),
     };
@@ -418,10 +415,10 @@ function qRow(t) {
     r.dir.title = t.type === 'upload' ? 'Tải lên Drive' : 'Tải về máy';
   }
   const src = t.source || t.name || '';
-  r.src.textContent = t.isFolder ? `${src}/` : src;
-  r.src.title = src;
-  r.dst.textContent = t.dest || '';
-  r.dst.title = t.dest || '';
+  r.t1.textContent = t.isFolder ? `${t.name || src}/` : t.name || src;
+  r.t1.title = src;
+  r.t2.textContent = t.dest ? `→ ${t.dest}` : '';
+  r.t2.title = t.dest || '';
   r.pill.className = `pill ${t.status}`;
   r.pill.textContent = statusText(t);
   const note = t.error || t.note || '';
@@ -470,16 +467,10 @@ function qRenderStats(stats) {
   if (s.errors) parts.push(`${s.errors} lỗi`);
   if (s.speed) parts.push(fmtSpeed(s.speed));
   $('#q-summary').textContent = parts.join(' · ');
-  const badge = $('#queue-badge');
-  const n = (s.running || 0) + (s.queued || 0);
-  badge.hidden = !n;
-  badge.textContent = n;
   document.title = s.running && s.speed ? `DriveDock — ${fmtSpeed(s.speed)}` : 'DriveDock';
   const gated = $('#q-gated');
   gated.hidden = !s.gated;
   if (s.gated) gated.innerHTML = `${icon('clock', 14)}Đang chờ khung giờ ${esc(S.settings.windowStart)}–${esc(S.settings.windowEnd)}. Hàng đợi sẽ tự chạy khi đến giờ.`;
-  $('#live').hidden = !s.running;
-  $('#live-speed').textContent = s.speed ? `${fmtSpeed(s.speed)} · ${s.running} file` : `${s.running} file đang chạy`;
 }
 
 const refreshLocalSoon = debounce(() => paneLocal.reload(), 800);
@@ -542,42 +533,18 @@ function bindQueue() {
       api.queue.action(action).catch((err) => toast(err.message, 'error'));
     };
   }
-  for (const b of $$('#q-filters button')) {
-    b.onclick = () => {
-      Q.filter = b.dataset.f;
-      $$('#q-filters button').forEach((x) => x.classList.toggle('on', x === b));
-      for (const [id, row] of Q.rows) row.hidden = !qMatches(Q.tasks.get(id));
-      qRenderEmpty();
-    };
-  }
-  $('#q-collapse').onclick = () => setQueueCollapsed(!$('#main').classList.contains('queue-collapsed'));
-  $('#nav-queue').onclick = () => {
-    expandQueue();
-    const q = $('#queue');
-    q.animate([{ borderColor: 'var(--accent)' }, { borderColor: 'var(--line)' }], { duration: 900 });
-  };
-  const auto = $('#auto-resume');
-  auto.checked = Boolean(S.settings.autoResume);
-  auto.onchange = async () => {
-    S.settings = await api.settings.set({ autoResume: auto.checked });
-  };
   api.queue.onUpdate(qApply);
 }
 
-function setQueueCollapsed(collapsed) {
-  $('#main').classList.toggle('queue-collapsed', collapsed);
-  store.set('queueCollapsed', collapsed);
-}
-function expandQueue() {
-  setQueueCollapsed(false);
-}
+// The queue is always visible in both tabs, so there is nothing to reveal. Kept so callers stay simple.
+function expandQueue() {}
 
 // ======================================================================= link download dialog
 
 function openLinkModal(prefill = '') {
   let results = [];
   let seq = 0;
-  const initialDest = store.get('lastDest', null) || S.settings.defaultDownloadDir || localState.path || S.info.paths.downloads;
+  const initialDest = currentDest();
 
   const { modal, close } = openModal(`
     <div class="modal-head">
@@ -679,7 +646,8 @@ function openLinkModal(prefill = '') {
     }
     try {
       const n = await api.transfer.download(items, target);
-      store.set('lastDest', target);
+      S.settings = await api.settings.set({ defaultDownloadDir: target });
+      renderDest();
       close();
       toast(`Đã thêm ${n} mục vào hàng đợi. Lưu vào ${target}`, 'ok');
       expandQueue();
@@ -821,6 +789,9 @@ function openSettings() {
         <label class="field"><span>Đến</span><input class="input" id="st-we" type="time" /></label>
       </div>
       <small style="color:var(--muted);margin-top:-8px">Ngoài khung giờ, file đang chạy được tạm dừng (giữ nguyên tiến độ) và không bắt đầu file mới. Có thể qua nửa đêm, ví dụ 23:00 đến 06:00.</small>
+      <div class="section-title">Tải bằng link</div>
+      <label class="check"><input type="checkbox" id="st-go" ${s.pasteAndGo ? 'checked' : ''} /> Dán link là tải ngay (tắt đi nếu muốn xem trước tên và dung lượng trước khi tải)</label>
+      <label class="check"><input type="checkbox" id="st-clip" ${s.clipboardWatch ? 'checked' : ''} /> Tự bắt link Google Drive anh copy ở bất cứ đâu (Bắt clipboard)</label>
       <div class="section-title">Chạy nền và thông báo</div>
       <label class="check"><input type="checkbox" id="st-notify" ${s.notifications ? 'checked' : ''} /> Hiện thông báo của hệ điều hành khi tải xong một đợt hoặc khi lịch bị lỗi (chỉ khi cửa sổ không đang được xem)</label>
       <label class="check"><input type="checkbox" id="st-tray" ${s.closeToTray ? 'checked' : ''} /> Bấm nút đóng cửa sổ thì thu vào khay hệ thống, không thoát (để lịch tự động vẫn chạy)</label>
@@ -876,6 +847,8 @@ function openSettings() {
         connectionsPerFile: Number($('#st-conn', modal).value),
         downloadLimitKBps: Number($('#st-dl', modal).value) || 0,
         uploadLimitKBps: Number($('#st-ul', modal).value) || 0,
+        pasteAndGo: $('#st-go', modal).checked,
+        clipboardWatch: $('#st-clip', modal).checked,
         notifications: $('#st-notify', modal).checked,
         closeToTray: $('#st-tray', modal).checked,
         startWithSystem: $('#st-boot', modal).checked,
@@ -888,7 +861,8 @@ function openSettings() {
         verifyMd5: $('#st-md5', modal).checked,
         autoResume: $('#st-auto', modal).checked,
       });
-      $('#auto-resume').checked = S.settings.autoResume;
+      $('#tg-clip').checked = S.settings.clipboardWatch;
+      renderDest();
       S.auth = await api.auth.status();
       renderAccount();
       paneDrive.render();
@@ -936,45 +910,16 @@ function afterAuthChange() {
     api.drive.about().then((a) => {
       S.quota = a.storageQuota;
       paneDrive.renderFooter();
-      renderStorage();
     }).catch(() => {});
   }
 }
 
-// Drive quota card: one segmented bar, color-coded like the file tiles.
-function renderStorage() {
-  const el = $('#storage');
-  const q = S.quota;
-  if (!S.auth.loggedIn || !q) {
-    el.hidden = true;
-    return;
-  }
-  const usage = Number(q.usage || 0);
-  const drive = Number(q.usageInDrive || 0);
-  const trash = Number(q.usageInDriveTrash || 0);
-  const limit = q.limit ? Number(q.limit) : null;
-  const other = Math.max(0, usage - drive);
-  const total = limit || Math.max(usage, 1);
-  const seg = (v, c) => (v > 0 ? `<i style="width:${Math.max(1, (v / total) * 100)}%;background:${c}"></i>` : '');
-  el.hidden = false;
-  el.innerHTML = `<div class="st-label">Dung lượng Drive</div>
-    <div class="st-num">${fmtSize(usage)} <small>${limit ? `/ ${fmtSize(limit)}` : 'không giới hạn'}</small></div>
-    <div class="st-bar">${seg(Math.max(0, drive - trash), 'var(--accent)')}${seg(trash, 'var(--hot)')}${seg(other, 'var(--warn)')}</div>
-    <div class="st-legend"><span><b style="background:var(--accent)"></b>Drive</span><span><b style="background:var(--hot)"></b>Thùng rác</span><span><b style="background:var(--warn)"></b>Gmail, Ảnh</span></div>`;
-}
-
 function renderAccount() {
   const el = $('#account');
-  el.classList.toggle('on', S.auth.loggedIn);
-  renderStorage();
   if (S.auth.loggedIn) {
     const u = S.auth.user || {};
-    const initial = esc((u.displayName || u.emailAddress || '?').trim()[0]?.toUpperCase() || '?');
-    el.innerHTML = `<div class="avatar">${u.photoLink ? `<img src="${esc(u.photoLink)}" alt="" referrerpolicy="no-referrer" />` : initial}</div>
-      <div class="who"><b>${esc(u.displayName || 'Google Drive')}</b><span>${esc(u.emailAddress || '')}</span></div>
-      <button class="tool" id="btn-logout" title="Đăng xuất">${icon('logout', 15)}</button>`;
-    const img = $('img', el);
-    if (img) img.onerror = () => (img.parentElement.textContent = initial);
+    el.innerHTML = `<span class="who" title="${esc(u.emailAddress || '')}">${esc(u.emailAddress || u.displayName || 'Đã kết nối')}</span>
+      <button class="btn" id="btn-logout">Đăng xuất</button>`;
     $('#btn-logout', el).onclick = async () => {
       const ok = await confirmDialog({ title: 'Đăng xuất', message: 'Ngắt kết nối Google Drive khỏi DriveDock?', ok: 'Đăng xuất' });
       if (!ok) return;
@@ -982,86 +927,164 @@ function renderAccount() {
       afterAuthChange();
     };
   } else {
-    el.innerHTML = `<div class="avatar">${icon('cloud', 15)}</div><div class="who"><b>Chưa kết nối</b><span>Google Drive</span></div>
-      <button class="btn small accent block" id="btn-login">Kết nối Google Drive</button>`;
+    el.innerHTML = `<button class="btn" id="btn-login" title="Chỉ cần khi muốn duyệt Drive của anh, tải lên hoặc đồng bộ. Tải link công khai thì không cần.">Kết nối Google (tuỳ chọn)</button>`;
     $('#btn-login', el).onclick = (e) => connect(e.currentTarget);
   }
 }
 
-// ======================================================================= sidebar
+// ======================================================================= top bar, tabs and paste-to-download
 
 async function buildLocalNav() {
-  const nav = $('#nav-local');
+  const sel = $('#loc-local');
   const p = S.info.paths;
   const places = [
-    { label: 'Desktop', path: p.desktop, icon: 'monitor' },
-    { label: 'Tải xuống', path: p.downloads, icon: 'download' },
-    { label: 'Tài liệu', path: p.documents, icon: 'fileText' },
-    { label: 'Ảnh', path: p.pictures, icon: 'image' },
+    ['Máy tính (các ổ đĩa)', null],
+    ['Desktop', p.desktop],
+    ['Tải xuống', p.downloads],
+    ['Tài liệu', p.documents],
+    ['Ảnh', p.pictures],
   ];
   const roots = await api.local.roots().catch(() => []);
-  for (const r of roots.slice(0, 6)) places.push({ label: Paths.win ? `Ổ ${r.name}` : r.name, path: r.path, icon: 'hdd' });
-  nav.innerHTML = '';
-  const seen = new Set();
-  for (const pl of places) {
-    if (!pl.path || seen.has(pl.path)) continue;
-    seen.add(pl.path);
-    const b = document.createElement('button');
-    b.className = 'nav-item';
-    b.dataset.path = pl.path;
-    b.innerHTML = `${icon(pl.icon, 16)}<span>${esc(pl.label)}</span>`;
-    b.title = pl.path;
-    b.onclick = () => {
-      goLocal(pl.path);
-      paneLocal.el.focus();
-    };
-    nav.appendChild(b);
-  }
-  highlightNav();
+  for (const r of roots.slice(0, 8)) places.push([Paths.win ? `Ổ ${r.name}` : r.name, r.path]);
+  sel.innerHTML = '<option value="" disabled selected>Đi nhanh tới…</option>';
+  places.forEach(([label, path], i) => {
+    if (i && !path) return;
+    const o = document.createElement('option');
+    o.value = path === null ? '__roots' : path;
+    o.textContent = label;
+    sel.appendChild(o);
+  });
+  sel.onchange = () => {
+    goLocal(sel.value === '__roots' ? null : sel.value);
+    sel.selectedIndex = 0;
+    paneLocal.el.focus();
+  };
 }
 
-function highlightNav() {
-  const root = driveState.stack[0];
-  for (const b of $$('#nav-drive .nav-item')) b.classList.toggle('on', driveState.stack.length >= 1 && root.id === b.dataset.place);
-  for (const b of $$('#nav-local .nav-item')) b.classList.toggle('on', b.dataset.path === localState.path);
+const currentDest = () => S.settings.defaultDownloadDir || S.info.paths.downloads;
+
+function renderDest() {
+  const el = $('#dest-path');
+  el.textContent = currentDest();
+  el.title = `Mở thư mục này: ${currentDest()}`;
 }
 
-function bindSidebar() {
-  for (const b of $$('#nav-drive .nav-item')) {
-    b.onclick = () => {
-      goDrive([DRIVE_PLACES[b.dataset.place]]);
-      paneDrive.el.focus();
-    };
+async function pickDest() {
+  const dir = await api.pickFolder(currentDest());
+  if (!dir) return;
+  S.settings = await api.settings.set({ defaultDownloadDir: dir });
+  renderDest();
+}
+
+function showTab(tab) {
+  store.set('tab', tab);
+  $('#view-dl').hidden = tab !== 'dl';
+  $('#view-ex').hidden = tab !== 'ex';
+  for (const b of $$('#tabs .tab')) b.classList.toggle('on', b.dataset.tab === tab);
+  $(tab === 'dl' ? '#queue-slot-dl' : '#queue-slot-ex').appendChild($('#queue'));
+}
+
+// One entry point for every pasted / typed / captured link. Default: queue it straight away.
+async function handleLinkText(text, { preview = false } = {}) {
+  text = String(text || '').trim();
+  if (!text) return;
+  if (preview || !S.settings.pasteAndGo) return openLinkModal(text);
+  const bar = $('#linkbar');
+  bar.classList.add('busy');
+  try {
+    const r = await api.links.quickAdd(text);
+    if (r.added) {
+      toast(`Đã thêm ${r.added} mục vào hàng đợi → ${r.destDir}${r.failed.length ? ` · ${r.failed.length} link lỗi` : ''}`, 'ok', 5000);
+      $('#linkbar-input').value = '';
+    }
+    if (r.failed.length) toast(r.failed[0].error, 'error', 8000);
+    if (!r.added && !r.failed.length) toast('Không thấy link Google Drive nào trong nội dung vừa dán.', 'error');
+  } catch (e) {
+    toast(e.message, 'error');
+  } finally {
+    bar.classList.remove('busy');
   }
-  $('#btn-settings').onclick = () => openSettings();
-  $('#btn-theme').onclick = () => setTheme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark', true);
+}
+
+function openMoreMenu(e) {
+  const r = e.currentTarget.getBoundingClientRect();
+  const dark = document.documentElement.dataset.theme === 'dark';
+  showMenu(r.right - 230, r.bottom + 6, [
+    { label: 'Cài đặt…', icon: 'sliders', run: () => openSettings() },
+    { label: 'Lịch tự động…', icon: 'clock', run: () => openScheduleModal() },
+    { label: 'Đồng bộ thư mục…', icon: 'refresh', run: () => openSyncModal() },
+    '-',
+    { label: dark ? 'Giao diện sáng' : 'Giao diện tối', icon: dark ? 'sun' : 'moon', run: () => setTheme(dark ? 'light' : 'dark', true) },
+    { label: 'Sao chép thông tin chẩn đoán', icon: 'copy', run: async () => {
+      try {
+        await navigator.clipboard.writeText(await api.diagnostics());
+        toast('Đã sao chép. Dán vào tin nhắn khi báo lỗi (không chứa mật khẩu hay token).', 'ok', 6000);
+      } catch (err) {
+        toast(err.message, 'error');
+      }
+    } },
+  ]);
+}
+
+function bindTopbar() {
+  for (const b of $$('#tabs .tab')) b.onclick = () => showTab(b.dataset.tab);
+  $('#btn-more').onclick = openMoreMenu;
   setTheme(document.documentElement.dataset.theme, false);
 
   const input = $('#linkbar-input');
   $('#linkbar').onsubmit = (e) => {
     e.preventDefault();
-    const text = input.value;
-    input.value = '';
-    input.blur();
-    openLinkModal(text);
+    handleLinkText(input.value);
   };
+  // Shift+Enter: look at what the links are before downloading.
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && e.shiftKey) {
+      e.preventDefault();
+      handleLinkText(input.value, { preview: true });
+    }
+  });
   input.addEventListener('paste', () => {
-    // Pasting a link is the whole gesture: go straight to the preview.
+    // Pasting a link is the whole gesture: no extra click needed.
     setTimeout(() => {
-      if (LINK_HINT.test(input.value)) $('#linkbar').requestSubmit();
+      if (LINK_HINT.test(input.value)) handleLinkText(input.value);
     }, 0);
   });
+  $('#btn-paste').onclick = async () => {
+    try {
+      const text = await api.readClipboard();
+      if (!text || !LINK_HINT.test(text)) return toast('Clipboard chưa có link Google Drive. Hãy copy link trước rồi bấm Dán.', 'error');
+      handleLinkText(text);
+    } catch (e) {
+      toast(e.message, 'error');
+    }
+  };
 
-  $('#spine-sync').onclick = () => openSyncModal();
+  renderDest();
+  $('#dest-pick').onclick = pickDest;
+  $('#dest-path').onclick = () => api.local.open(currentDest()).catch((e) => toast(e.message, 'error'));
+  const clip = $('#tg-clip');
+  clip.checked = Boolean(S.settings.clipboardWatch);
+  clip.onchange = async () => {
+    S.settings = await api.settings.set({ clipboardWatch: clip.checked });
+    if (clip.checked) toast('Đã bật: link Google Drive nào anh copy ở bất cứ đâu sẽ tự vào hàng đợi.', 'ok', 5000);
+  };
+  api.links.onCaptured((r) => {
+    if (r.added) toast(`Đã bắt ${r.added} mục từ clipboard → ${r.destDir}`, 'ok', 5000);
+    else if (r.failed.length) toast(r.failed[0].error, 'error', 7000);
+  });
+
   $('#spine-up').onclick = () => paneLocal.transferSelection();
   $('#spine-down').onclick = () => paneDrive.transferSelection();
+  $('#loc-drive').onchange = (e) => {
+    goDrive([DRIVE_PLACES[e.target.value]]);
+    e.target.selectedIndex = 0;
+    paneDrive.el.focus();
+  };
 }
 
 function setTheme(theme, save) {
   document.documentElement.dataset.theme = theme;
   if (save) store.set('theme', theme);
-  $('#btn-theme').innerHTML = icon(theme === 'dark' ? 'sun' : 'moon', 16);
-  $('#btn-theme').title = theme === 'dark' ? 'Chuyển sang giao diện sáng' : 'Chuyển sang giao diện tối';
   api.setTheme && api.setTheme(theme).catch(() => {});
 }
 
@@ -1127,7 +1150,7 @@ function driveMenu(e, items) {
 
 function bindSplitters() {
   const panes = $('#panes');
-  const main = $('#main');
+  const main = $('#view-ex');
   const setRatio = (r) => {
     r = Math.min(0.8, Math.max(0.2, r));
     panes.style.setProperty('--left', `${r}fr`);
@@ -1141,7 +1164,6 @@ function bindSplitters() {
   };
   setRatio(store.get('paneRatio', 0.5));
   setQueueH(store.get('queueH', 260));
-  setQueueCollapsed(store.get('queueCollapsed', false));
 
   const drag = (el, onMove, onEnd) => {
     el.addEventListener('mousedown', (e) => {
@@ -1166,7 +1188,6 @@ function bindSplitters() {
   }, () => store.set('paneRatio', ratio));
   let qh = store.get('queueH', 260);
   drag($('#hsplit'), (e) => {
-    if (main.classList.contains('queue-collapsed')) setQueueCollapsed(false);
     qh = setQueueH(innerHeight - e.clientY - 4);
   }, () => store.set('queueH', qh));
 }
@@ -1189,7 +1210,7 @@ function bindGlobalKeys() {
     const text = e.clipboardData.getData('text');
     if (LINK_HINT.test(text)) {
       e.preventDefault();
-      openLinkModal(text);
+      handleLinkText(text);
     }
   });
   document.addEventListener('mousedown', (e) => {
@@ -1236,7 +1257,7 @@ async function boot() {
   paneLocal.onContext = localMenu;
   paneDrive.onContext = driveMenu;
 
-  bindSidebar();
+  bindTopbar();
   bindSplitters();
   bindQueue();
   bindGlobalKeys();
@@ -1259,7 +1280,7 @@ async function boot() {
 
   const snap = await api.queue.snapshot();
   qApply({ changed: snap.tasks, removed: [], order: snap.tasks.map((t) => t.id), stats: snap.stats });
-  paneLocal.el.focus();
+  showTab(store.get('tab', 'dl'));
 }
 
 boot().catch((e) => {

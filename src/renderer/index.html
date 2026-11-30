@@ -9,72 +9,48 @@
 </head>
 <body>
   <div class="app">
-    <aside class="rail">
-      <div class="brand">
-        <span class="brand-mark"><i></i><i></i></span>
-        <div class="brand-text"><b>DriveDock</b><small>Trạm tải Google Drive</small></div>
-      </div>
-
-      <div class="rail-group">
-        <div class="rail-title">Google Drive</div>
-        <nav class="nav" id="nav-drive">
-          <button class="nav-item" data-place="root"><span data-icon="hdd"></span><span>Drive của tôi</span></button>
-          <button class="nav-item" data-place="shared"><span data-icon="users"></span><span>Được chia sẻ</span></button>
-          <button class="nav-item" data-place="drives"><span data-icon="building"></span><span>Bộ nhớ dùng chung</span></button>
-        </nav>
-      </div>
-
-      <div class="rail-group">
-        <div class="rail-title">Máy tính</div>
-        <nav class="nav" id="nav-local"></nav>
-      </div>
-
-      <div class="rail-group">
-        <nav class="nav">
-          <button class="nav-item" id="nav-queue"><span data-icon="updown"></span><span>Hàng đợi</span><span class="badge" id="queue-badge" hidden></span></button>
-          <button class="nav-item" id="nav-schedule"><span data-icon="clock"></span><span>Lịch tự động</span><span class="badge quiet" id="sched-badge" hidden></span></button>
-        </nav>
-      </div>
-
+    <header class="top">
+      <div class="brand"><span class="brand-mark"><i></i><i></i></span>DriveDock</div>
+      <nav class="tabs" id="tabs">
+        <button class="tab on" data-tab="dl"><span data-icon="download" data-size="15"></span>Tải xuống từ link</button>
+        <button class="tab" data-tab="ex"><span data-icon="updown" data-size="15"></span>Tải lên &amp; quản lý Drive</button>
+      </nav>
       <div class="spacer"></div>
-
-      <div class="storage" id="storage" hidden></div>
       <div class="account" id="account"></div>
-      <div class="rail-foot">
-        <button class="nav-item" id="btn-settings"><span data-icon="sliders"></span><span>Cài đặt</span></button>
-        <button class="icon-btn" id="btn-theme" title="Đổi giao diện sáng / tối"><span data-icon="moon"></span></button>
-      </div>
-    </aside>
+      <button class="btn" id="btn-more"><span data-icon="sliders" data-size="15"></span>Tuỳ chọn</button>
+    </header>
 
-    <main class="main" id="main">
-      <header class="topbar">
-        <form class="linkbar" id="linkbar" autocomplete="off">
-          <span class="linkbar-icon" data-icon="link"></span>
-          <input id="linkbar-input" type="text" spellcheck="false" placeholder="Dán link Google Drive — file, thư mục, Docs… rồi nhấn Enter" />
-          <kbd class="linkbar-kbd">Ctrl L</kbd>
-          <button class="btn primary" type="submit"><span data-icon="download"></span>Tải về</button>
+    <!-- ============ Tab 1: paste a link and download ============ -->
+    <main class="view" id="view-dl">
+      <section class="card">
+        <label class="lbl" for="linkbar-input">Link Google Drive</label>
+        <form class="linkrow" id="linkbar" autocomplete="off">
+          <input id="linkbar-input" type="text" spellcheck="false" placeholder="Dán link file hoặc thư mục Google Drive vào đây…" />
+          <button class="btn" type="button" id="btn-paste">Dán</button>
+          <button class="btn accent" type="submit"><span data-icon="download" data-size="16"></span>Tải về</button>
         </form>
-        <div class="live" id="live" hidden>
-          <span class="live-dot"></span>
-          <span class="live-speed" id="live-speed"></span>
+        <p class="hint">Link chia sẻ công khai thì tải được ngay, <b>không cần đăng nhập</b>. Có thể dán nhiều link cùng lúc.</p>
+        <div class="destrow">
+          <span class="lbl">Lưu vào</span>
+          <button class="destpath" id="dest-path" title="Mở thư mục này"></button>
+          <button class="btn" id="dest-pick">Chọn…</button>
+          <div class="spacer"></div>
+          <label class="switch" title="Tự động tải mọi link Google Drive bạn copy ở bất cứ đâu"><input type="checkbox" id="tg-clip" /><span class="track"></span>Bắt clipboard</label>
         </div>
-      </header>
+      </section>
+      <div class="slot" id="queue-slot-dl"></div>
+    </main>
 
+    <!-- ============ Tab 2: two panes, like Air Explorer ============ -->
+    <main class="view explorer" id="view-ex" hidden>
       <div class="panes" id="panes">
         <section class="pane" id="pane-local" tabindex="0">
-          <header class="pane-head">
-            <span class="pane-icon" data-icon="laptop"></span>
-            <div class="pane-title"><span class="eyebrow">Ổ đĩa cục bộ</span><h2>Máy của anh</h2></div>
-            <div class="spacer"></div>
-            <div class="toolgroup">
-              <button class="tool sort-btn" data-act="sort" title="Đổi cách sắp xếp"><span data-icon="sort"></span><span class="lbl">Tên</span></button>
-              <button class="tool" data-act="mkdir" title="Thư mục mới"><span data-icon="folderPlus"></span></button>
-              <button class="tool" data-act="refresh" title="Làm mới (F5)"><span data-icon="refresh"></span></button>
-            </div>
-          </header>
-          <div class="pane-nav">
-            <button class="crumb-back" data-act="back" title="Quay lại"><span data-icon="chevronLeft"></span></button>
+          <div class="pane-bar">
+            <button class="icon-btn" data-act="back" title="Quay lại"><span data-icon="chevronLeft"></span></button>
+            <select class="loc" id="loc-local" title="Đi nhanh tới"></select>
             <div class="crumb-list"></div>
+            <button class="icon-btn" data-act="mkdir" title="Thư mục mới"><span data-icon="folderPlus"></span></button>
+            <button class="icon-btn" data-act="refresh" title="Làm mới (F5)"><span data-icon="refresh"></span></button>
           </div>
           <label class="search"><span data-icon="search"></span><input type="text" placeholder="Tìm trong thư mục này" spellcheck="false" /></label>
           <div class="cols">
@@ -89,27 +65,23 @@
           <footer class="pane-foot"><span class="foot-left"></span><span class="foot-right"></span></footer>
         </section>
 
-        <div class="spine" id="spine" title="Kéo để đổi độ rộng hai khung">
-          <button class="spine-btn up" id="spine-up" title="Tải mục đã chọn lên Google Drive"><span data-icon="arrowRight" data-size="18"></span></button>
-          <span class="spine-label">Chuyển</span>
-          <button class="spine-btn sync" id="spine-sync" title="Đồng bộ thư mục đang mở ở hai khung"><span data-icon="refresh" data-size="16"></span></button>
-          <button class="spine-btn down" id="spine-down" title="Tải mục đã chọn về máy"><span data-icon="arrowLeft" data-size="18"></span></button>
+        <div class="spine" id="spine">
+          <button class="spine-btn" id="spine-up" title="Tải lên Google Drive"><span data-icon="arrowRight" data-size="18"></span></button>
+          <button class="spine-btn" id="spine-down" title="Tải về máy"><span data-icon="arrowLeft" data-size="18"></span></button>
         </div>
 
         <section class="pane" id="pane-drive" tabindex="0">
-          <header class="pane-head">
-            <span class="pane-icon drive" data-icon="cloud"></span>
-            <div class="pane-title"><span class="eyebrow">Đám mây</span><h2>Google Drive</h2></div>
-            <div class="spacer"></div>
-            <div class="toolgroup">
-              <button class="tool sort-btn" data-act="sort" title="Đổi cách sắp xếp"><span data-icon="sort"></span><span class="lbl">Tên</span></button>
-              <button class="tool" data-act="mkdir" title="Thư mục mới"><span data-icon="folderPlus"></span></button>
-              <button class="tool" data-act="refresh" title="Làm mới (F5)"><span data-icon="refresh"></span></button>
-            </div>
-          </header>
-          <div class="pane-nav">
-            <button class="crumb-back" data-act="back" title="Quay lại"><span data-icon="chevronLeft"></span></button>
+          <div class="pane-bar">
+            <button class="icon-btn" data-act="back" title="Quay lại"><span data-icon="chevronLeft"></span></button>
+            <select class="loc" id="loc-drive" title="Đi nhanh tới">
+              <option value="" disabled selected>Google Drive</option>
+              <option value="root">Drive của tôi</option>
+              <option value="shared">Được chia sẻ với tôi</option>
+              <option value="drives">Bộ nhớ dùng chung</option>
+            </select>
             <div class="crumb-list"></div>
+            <button class="icon-btn" data-act="mkdir" title="Thư mục mới"><span data-icon="folderPlus"></span></button>
+            <button class="icon-btn" data-act="refresh" title="Làm mới (F5)"><span data-icon="refresh"></span></button>
           </div>
           <label class="search"><span data-icon="search"></span><input type="text" placeholder="Tìm trong thư mục này · Enter để tìm cả Drive" spellcheck="false" /></label>
           <div class="cols">
@@ -124,40 +96,27 @@
           <footer class="pane-foot"><span class="foot-left"></span><span class="foot-right"></span></footer>
         </section>
       </div>
-
       <div class="hsplit" id="hsplit"><span></span></div>
-
-      <section class="queue" id="queue">
-        <header class="queue-head">
-          <h3 class="q-title">Hàng đợi</h3>
-          <span class="q-summary" id="q-summary"></span>
-          <div class="q-filters" id="q-filters">
-            <button data-f="all" class="on">Tất cả</button>
-            <button data-f="active">Đang chạy</button>
-            <button data-f="error">Lỗi</button>
-            <button data-f="done">Xong</button>
-          </div>
-          <div class="spacer"></div>
-          <label class="switch"><input type="checkbox" id="auto-resume" /><span class="track"></span>Tự tiếp tục khi mở app</label>
-          <div class="q-actions">
-            <button class="chip-btn" data-q="resume" title="Tiếp tục tất cả"><span data-icon="play" data-size="13"></span>Tiếp tục</button>
-            <button class="chip-btn" data-q="pause" title="Tạm dừng tất cả"><span data-icon="pause" data-size="13"></span>Tạm dừng</button>
-            <button class="chip-btn" data-q="cancel" title="Huỷ tất cả"><span data-icon="x" data-size="13"></span>Huỷ</button>
-            <button class="chip-btn" data-q="clearFinished" title="Xoá các mục đã xong khỏi danh sách"><span data-icon="check" data-size="13"></span>Dọn mục xong</button>
-          </div>
-          <button class="icon-btn" id="q-collapse" title="Thu gọn / mở rộng"><span data-icon="chevronDown"></span></button>
-        </header>
-        <div class="q-gated" id="q-gated" hidden></div>
-        <div class="q-cols">
-          <span></span><span>Nguồn</span><span>Đích</span><span>Trạng thái</span><span class="right">Dung lượng</span><span>Tiến độ</span><span class="right">Tốc độ</span><span class="right">Còn lại</span><span></span>
-        </div>
-        <div class="q-body" id="q-body"></div>
-        <div class="q-empty" id="q-empty">
-          <div class="q-empty-art"><span data-icon="updown" data-size="22"></span></div>
-          <div><b>Chưa có gì trong hàng đợi</b><span>Dán một link ở thanh trên cùng, kéo thả giữa hai khung, hoặc chọn file rồi bấm nút mũi tên ở giữa.</span></div>
-        </div>
-      </section>
+      <div class="slot" id="queue-slot-ex"></div>
     </main>
+
+    <!-- The queue is one element; it moves into whichever tab is showing. -->
+    <section class="queue" id="queue">
+      <header class="queue-head">
+        <h3 class="q-title">Hàng đợi</h3>
+        <span class="q-summary" id="q-summary"></span>
+        <div class="spacer"></div>
+        <button class="link-btn" data-q="pause">Tạm dừng tất cả</button>
+        <button class="link-btn" data-q="resume">Tiếp tục tất cả</button>
+        <button class="link-btn" data-q="clearFinished">Xoá mục đã xong</button>
+      </header>
+      <div class="q-gated" id="q-gated" hidden></div>
+      <div class="q-cols">
+        <span></span><span>Nguồn</span><span>Trạng thái</span><span class="right">Dung lượng</span><span>Tiến độ</span><span class="right">Tốc độ</span><span class="right">Còn lại</span><span></span>
+      </div>
+      <div class="q-body" id="q-body"></div>
+      <div class="q-empty" id="q-empty">Chưa có gì trong hàng đợi. Dán một link ở tab <b>Tải xuống từ link</b>, hoặc chọn file ở tab Explorer rồi bấm mũi tên.</div>
+    </section>
   </div>
 
   <div class="toasts" id="toasts"></div>

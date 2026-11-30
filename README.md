@@ -4,18 +4,21 @@ Phần mềm desktop để **tải xuống / tải lên Google Drive**, ý tư�
 
 **Cách dùng nhanh nhất:** dán link Google Drive vào thanh trên cùng (hoặc `Ctrl+L`, hoặc dán ở bất kỳ đâu trong app), xem trước tên và dung lượng, chọn thư mục lưu rồi bấm **Tải xuống**.
 
-![DriveDock — giao diện sáng](build/screenshot.png)
+![Tab Tải xuống từ link](build/screenshot.png)
 
-<details><summary>Giao diện tối</summary>
+Giao diện chỉ có **hai tab**, giống DriveFlow và Air Explorer:
 
-![DriveDock — giao diện tối](build/screenshot-dark.png)
+- **Tải xuống từ link**: dán link là tải. Không cần đăng nhập, không cần cài đặt gì.
+- **Tải lên & quản lý Drive**: hai khung (máy tính ⇄ Google Drive) và hàng đợi, kéo thả hoặc bấm mũi tên ở giữa. Tab này mới cần kết nối tài khoản Google.
 
-</details>
+![Tab Explorer](build/screenshot-explorer.png)
 
-**Thiết kế "Paper & Cobalt":** nền giấy ấm, chữ màu mực; **xanh cobalt** nghĩa là *tải về máy*, **cam đỏ** nghĩa là *tải lên Drive*, dùng nhất quán ở nút chuyển giữa hai khung, hàng đợi và thanh tiến độ. Chữ tiêu đề dùng *Bricolage Grotesque*, chữ nội dung dùng *Be Vietnam Pro* (thiết kế riêng cho tiếng Việt), số liệu dùng *JetBrains Mono*. Font được đóng gói sẵn trong app, không cần mạng. Có giao diện tối, bấm nút mặt trăng ở góc dưới thanh bên.
+Các thứ ít dùng (Cài đặt, Lịch tự động, Đồng bộ thư mục, giao diện sáng/tối, chẩn đoán) nằm gọn trong nút **Tuỳ chọn**.
 
 ## Tính năng
 
+- **Dán link là tải, không cần đăng nhập**: file, **thư mục công khai** (cả thư mục con) và Google Docs/Sheets/Slides chia sẻ công khai đều tải được mà không cần tài khoản hay API key. Dán xong là vào hàng đợi, lưu ở thư mục "Lưu vào". Muốn xem tên và dung lượng trước khi tải thì nhấn Shift+Enter, hoặc tắt "Dán link là tải ngay" trong Cài đặt. Nếu Google giới hạn danh sách thư mục công khai (đúng 50 mục), app báo để anh kết nối tài khoản tải cho đủ.
+- **Bắt clipboard**: bật công tắc trên màn hình chính, từ đó link Google Drive nào anh copy ở bất cứ đâu (trình duyệt, Zalo…) sẽ tự vào hàng đợi.
 - **Tải bằng link**: file, thư mục (tải cả cây thư mục con), link Docs/Sheets/Slides, link có `resourcekey`, dán nhiều link cùng lúc. Link được kiểm tra trước để anh thấy tên và dung lượng trước khi tải.
 - **Không cần đăng nhập với file công khai**: file "Bất kỳ ai có link" tải được ngay, kể cả file lớn có cảnh báo "không quét được virus". Thư mục công khai cần đăng nhập hoặc một API key.
 - **Hai khung, kéo thả**: bên trái là máy tính, bên phải là Google Drive (Drive của tôi, Được chia sẻ, Bộ nhớ dùng chung). Kéo từ khung này sang khung kia để tải lên / tải xuống, kéo thẳng vào một thư mục, hoặc kéo file từ Explorer vào khung Drive.

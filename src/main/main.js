@@ -1,6 +1,6 @@
 'use strict';
 
-const { app, BrowserWindow, ipcMain, dialog, shell, safeStorage, nativeTheme, Tray, Menu, nativeImage, Notification } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, shell, safeStorage, nativeTheme, Tray, Menu, nativeImage, Notification, clipboard } = require('electron');
 const fs = require('fs');
 const path = require('path');
 
@@ -24,12 +24,12 @@ if (!app.requestSingleInstanceLock()) {
 
 nativeTheme.themeSource = 'system';
 
-// Window chrome colors per theme; the page draws everything else.
+// Window background per theme (shown for a moment before the page paints).
 const CHROME = {
   light: { color: '#efebe3', symbolColor: '#18171b' },
   dark: { color: '#111115', symbolColor: '#f2efe8' },
 };
-const TITLEBAR_H = 40;
+
 
 let win = null;
 let settings;
@@ -65,11 +65,6 @@ function createWindow() {
     autoHideMenuBar: true,
     title: 'DriveDock',
     icon: path.join(__dirname, '..', '..', 'build', 'icon.png'),
-    // Frameless look: the OS keeps drawing min/max/close as an overlay in the top-right corner.
-    titleBarStyle: 'hidden',
-    ...(process.platform === 'darwin'
-      ? { trafficLightPosition: { x: 16, y: 14 } }
-      : { titleBarOverlay: { ...chrome, height: TITLEBAR_H } }),
     webPreferences: {
       preload: path.join(__dirname, '..', 'preload.js'),
       contextIsolation: true,
@@ -146,6 +141,7 @@ function trayMenu() {
 
 // Creates or removes the tray icon and the sign-in launch entry to match the settings.
 function applyRuntimeSettings() {
+  applyClipboardWatch();
   if (settings.get('closeToTray') && !tray) {
     const size = process.platform === 'darwin' ? 18 : 16;
     const image = nativeImage.createFromPath(path.join(__dirname, '..', '..', 'build', 'icon.png')).resize({ width: size, height: size });
@@ -220,7 +216,11 @@ function tokenBox() {
 function downloadSpecsFor(items, destDir) {
   return items.map((it) => {
     if (it.public) {
-      return { type: 'download', public: true, fileId: it.id, resourceKey: it.resourceKey || null, name: it.name, size: it.size, destDir, source: `Link công khai/${it.name}`, dest: destDir };
+      return {
+        type: 'download', public: true, isFolder: Boolean(it.isFolder), publicKind: it.publicKind || null,
+        fileId: it.id, resourceKey: it.resourceKey || null, name: it.name, size: it.size ?? null,
+        destDir, source: `Link công khai/${it.name}`, dest: destDir,
+      };
     }
     return downloadSpec(it, destDir, { resolved: !(it.mimeType === 'application/vnd.google-apps.shortcut') });
   });
@@ -275,6 +275,26 @@ async function runScheduledJob(job) {
 }
 
 // Resolves pasted links into downloadable items (metadata only, nothing is downloaded yet).
+const DOC_KINDS = ['document', 'spreadsheet', 'presentation', 'drawing'];
+
+// Resolves a link that is shared with "Anyone with the link" without any sign-in.
+async function resolvePublicLink(link) {
+  const asFolder = async () => {
+    const f = await drive.publicFolder(link.id, { resourceKey: link.resourceKey });
+    return { id: link.id, name: f.name || link.id, mimeType: FOLDER_MIME, isFolder: true, public: true, resourceKey: link.resourceKey || null, size: null };
+  };
+  if (link.kind === 'folder') return asFolder();
+  if (DOC_KINDS.includes(link.kind)) return drive.publicExportProbe(link.kind, link.id, { resourceKey: link.resourceKey });
+  try {
+    return await drive.publicProbe(link.id, link.resourceKey);
+  } catch (err) {
+    if (link.kind !== 'unknown') throw err;
+    return asFolder().catch(() => {
+      throw err; // a bare ID or open?id= link: report the file error if it was not a folder either
+    });
+  }
+}
+
 async function resolveLinks(text) {
   const links = parseManyLinks(text);
   return Promise.all(
@@ -286,28 +306,68 @@ async function resolveLinks(text) {
             meta = await drive.get(link.id, link.resourceKey);
           } catch (err) {
             // Some public links are not visible to the API (e.g. missing resource key): try the public endpoint.
-            if (err.status !== 404 || link.kind === 'folder') throw err;
-            const probe = await drive.publicProbe(link.id, link.resourceKey).catch(() => null);
-            if (!probe) throw err;
-            return { input: link.input, ok: true, item: probe };
+            if (err.status !== 404) throw err;
+            const pub = await resolvePublicLink(link).catch(() => null);
+            if (!pub) throw err;
+            return { input: link.input, ok: true, item: pub };
           }
           meta = await drive.resolveShortcut(meta);
           if (!meta.resourceKey && link.resourceKey) meta.resourceKey = link.resourceKey;
           return { input: link.input, ok: true, item: { ...meta, isFolder: meta.mimeType === FOLDER_MIME } };
         }
-        if (link.kind === 'folder') {
-          throw Object.assign(new Error('Tải cả thư mục cần kết nối Google Drive (hoặc nhập API key trong Cài đặt).'), { code: 'NEED_LOGIN' });
-        }
-        if (['document', 'spreadsheet', 'presentation', 'drawing'].includes(link.kind)) {
-          throw Object.assign(new Error('Tải file Google Docs/Sheets/Slides cần kết nối Google Drive.'), { code: 'NEED_LOGIN' });
-        }
-        const probe = await drive.publicProbe(link.id, link.resourceKey);
-        return { input: link.input, ok: true, item: probe };
+        return { input: link.input, ok: true, item: await resolvePublicLink(link) };
       } catch (err) {
         return { input: link.input, ok: false, error: err.message, code: err.code || null, id: link.id };
       }
     }),
   );
+}
+
+const LINK_HINT = /(drive|docs)\.google\.com|drive\.usercontent\.google\.com/i;
+
+function defaultDest() {
+  return settings.get('defaultDownloadDir') || app.getPath('downloads');
+}
+
+// Paste-and-go: resolve every link and queue it straight into the saved download folder.
+async function quickAdd(text) {
+  const destDir = defaultDest();
+  const results = await resolveLinks(text);
+  const items = results.filter((r) => r.ok).map((r) => r.item);
+  const added = items.length ? queue.add(downloadSpecsFor(items, destDir)).length : 0;
+  return { added, destDir, names: items.map((i) => i.name), failed: results.filter((r) => !r.ok).map((r) => ({ input: r.input, error: r.error })) };
+}
+
+// Optional: watch the clipboard and queue any Google Drive link the user copies elsewhere.
+let clipTimer = null;
+let lastClip = '';
+function applyClipboardWatch() {
+  if (settings.get('clipboardWatch') && !clipTimer) {
+    lastClip = clipboard.readText(); // whatever is already copied is not ours to grab
+    clipTimer = setInterval(async () => {
+      let text;
+      try {
+        text = clipboard.readText();
+      } catch {
+        return;
+      }
+      if (!text || text === lastClip) return;
+      lastClip = text;
+      if (win && win.isFocused()) return; // copying inside DriveDock itself
+      if (!LINK_HINT.test(text) || !parseManyLinks(text).length) return;
+      try {
+        const r = await quickAdd(text);
+        send('links:captured', r);
+        if (r.added) notify('Đã bắt link Google Drive', `${r.added} mục đã vào hàng đợi → ${r.destDir}`);
+        else if (r.failed.length) notify('Không tải được link vừa copy', r.failed[0].error);
+      } catch (e) {
+        errorLog.add('clipboard', e);
+      }
+    }, 1200);
+  } else if (!settings.get('clipboardWatch') && clipTimer) {
+    clearInterval(clipTimer);
+    clipTimer = null;
+  }
 }
 
 function registerIpc() {
@@ -338,7 +398,6 @@ function registerIpc() {
     nativeTheme.themeSource = theme === 'dark' ? 'dark' : 'light';
     if (!win) return;
     win.setBackgroundColor(c.color);
-    if (process.platform !== 'darwin') win.setTitleBarOverlay({ ...c, height: TITLEBAR_H });
   });
 
   handle('settings:get', () => settings.get());
@@ -390,6 +449,8 @@ function registerIpc() {
 
   // Resolves pasted links into downloadable items (metadata only, nothing is downloaded yet).
   handle('links:resolve', (text) => resolveLinks(text));
+  handle('links:quickAdd', ({ text }) => quickAdd(text));
+  handle('clipboard:read', () => clipboard.readText());
   handle('transfer:download', ({ items, destDir }) => queue.add(downloadSpecsFor(items, destDir)).length);
 
   handle('transfer:upload', ({ paths, parent }) => {
@@ -512,6 +573,7 @@ app.whenReady().then(() => {
 app.on('before-quit', () => {
   quitting = true;
   scheduler?.stop();
+  clearInterval(clipTimer);
   queue?.shutdown();
 });
 

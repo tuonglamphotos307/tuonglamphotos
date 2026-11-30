@@ -260,15 +260,50 @@ function createRunners({ drive, settings }) {
     return { note: native ? `Đã xuất sang ${path.extname(fileName).slice(1).toUpperCase()}` : null };
   }
 
+  // A public folder: list it (no sign-in) and queue every entry; subfolders are scanned the same way.
+  async function scanPublicFolder(task, ctx) {
+    const localDir = task.localDir || path.join(task.destDir, sanitizeName(task.name));
+    await fs.promises.mkdir(localDir, { recursive: true });
+    ctx.update({ localDir, dest: localDir, note: 'Đang quét thư mục…' });
+    let listing;
+    try {
+      listing = await drive.publicFolder(task.fileId, { resourceKey: task.resourceKey, signal: ctx.signal });
+    } catch (e) {
+      throw markRetryable(e, ctx.signal);
+    }
+    const specs = listing.entries.map((e) => ({
+      type: 'download',
+      public: true,
+      isFolder: e.isFolder,
+      publicKind: e.kind && e.kind !== 'file' ? e.kind : null,
+      fileId: e.id,
+      resourceKey: null,
+      name: e.name,
+      size: null,
+      destDir: localDir,
+      source: `${task.source}/${e.name}`,
+      dest: localDir,
+    }));
+    if (specs.length) ctx.enqueue(specs);
+    const folders = specs.filter((s) => s.isFolder).length;
+    let note = `${specs.length - folders} file, ${folders} thư mục con`;
+    // Google's public list view may be capped; an exact round number is the sign to double-check.
+    if (specs.length === 50) note += ' · đúng 50 mục: nếu thư mục có nhiều hơn, hãy kết nối Google Drive để tải đủ';
+    return { note };
+  }
+
   async function downloadPublic(task, ctx) {
+    if (task.isFolder) return scanPublicFolder(task, ctx);
     let start = 0;
-    if (task.partPath) {
+    if (task.partPath && !task.publicKind) {
       const st = await fs.promises.stat(task.partPath).catch(() => null);
       if (st) start = st.size;
     }
     let res;
     try {
-      res = await drive.publicMedia(task.fileId, { resourceKey: task.resourceKey, start, signal: ctx.signal });
+      res = task.publicKind
+        ? await drive.publicExport(task.publicKind, task.fileId, { format: settings.get('exportFormat'), resourceKey: task.resourceKey, signal: ctx.signal })
+        : await drive.publicMedia(task.fileId, { resourceKey: task.resourceKey, start, signal: ctx.signal });
     } catch (e) {
       throw markRetryable(e, ctx.signal);
     }

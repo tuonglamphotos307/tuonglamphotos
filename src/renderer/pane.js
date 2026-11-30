@@ -24,7 +24,7 @@ class Pane {
     this.emptyEl = $('.pane-empty', el);
     this.searchInput = $('.search input', el);
     this.crumbList = $('.crumb-list', el);
-    this.backBtn = $('.crumb-back', el);
+    this.backBtn = $('[data-act="back"]', el);
 
     // hooks set by the app
     this.onTransfer = null; // (items) => void
@@ -138,7 +138,6 @@ class Pane {
       b.classList.toggle('on', on);
       b.textContent = SORT_LABELS[b.dataset.sort] + (on ? (this.sort.dir > 0 ? ' ↑' : ' ↓') : '');
     }
-    $('.sort-btn .lbl', this.el).textContent = SORT_LABELS[this.sort.key];
 
     const canMkdir = this.a.canMkdir ? this.a.canMkdir() : true;
     $('[data-act="mkdir"]', this.el).disabled = !canMkdir;
@@ -360,12 +359,6 @@ class Pane {
     for (const b of $$('.cols [data-sort]', el)) {
       b.onclick = () => this.setSort(b.dataset.sort);
     }
-    $('[data-act="sort"]', el).onclick = () => {
-      const keys = ['name', 'mtime', 'size'];
-      const key = keys[(keys.indexOf(this.sort.key) + 1) % keys.length];
-      this.sort = { key, dir: key === 'name' ? 1 : -1 };
-      this.render();
-    };
     $('[data-act="refresh"]', el).onclick = () => this.reload();
     $('[data-act="back"]', el).onclick = () => this.a.back();
     $('[data-act="mkdir"]', el).onclick = () => this.a.mkdir && this.a.mkdir();

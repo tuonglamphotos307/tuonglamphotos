@@ -43,6 +43,8 @@ contextBridge.exposeInMainWorld('api', {
   },
   links: {
     resolve: (text) => call('links:resolve', text),
+    quickAdd: (text) => call('links:quickAdd', { text }),
+    onCaptured: on('links:captured'),
   },
   transfer: {
     download: (items, destDir) => call('transfer:download', { items, destDir }),
@@ -76,6 +78,7 @@ contextBridge.exposeInMainWorld('api', {
     reveal: (p) => call('local:reveal', p),
     exists: (p) => call('local:exists', p),
   },
+  readClipboard: () => call('clipboard:read'),
   setTheme: (theme) => call('window:theme', theme),
   platform: process.platform,
   pickFolder: (defaultPath) => call('dialog:pickFolder', defaultPath),

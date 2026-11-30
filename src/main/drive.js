@@ -5,6 +5,15 @@
 const API = 'https://www.googleapis.com/drive/v3';
 const UPLOAD_API = 'https://www.googleapis.com/upload/drive/v3';
 const PUBLIC_DL = 'https://drive.usercontent.google.com/download';
+const PUBLIC_FOLDER_VIEW = 'https://drive.google.com/embeddedfolderview';
+
+// Public (no sign-in) export of Google-native files. format keys follow the Settings export choice.
+const PUBLIC_DOC_EXPORT = {
+  document: { path: 'document', style: 'query', formats: { office: 'docx', pdf: 'pdf', open: 'odt' } },
+  spreadsheet: { path: 'spreadsheets', style: 'query', formats: { office: 'xlsx', pdf: 'pdf', open: 'ods' } },
+  presentation: { path: 'presentation', style: 'path', formats: { office: 'pptx', pdf: 'pdf', open: 'odp' } },
+  drawing: { path: 'drawings', style: 'path', formats: { office: 'png', pdf: 'pdf', open: 'svg' } },
+};
 
 const FOLDER_MIME = 'application/vnd.google-apps.folder';
 const SHORTCUT_MIME = 'application/vnd.google-apps.shortcut';
@@ -37,6 +46,45 @@ const EXPORTS = {
 const SCRIPT_EXPORT = ['application/vnd.google-apps.script+json', '.json'];
 
 const RETRYABLE_REASONS = new Set(['rateLimitExceeded', 'userRateLimitExceeded', 'backendError', 'internalError']);
+
+function decodeEntities(s) {
+  const named = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ' };
+  return String(s).replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (m, e) => {
+    if (e[0] === '#') {
+      const code = e[1].toLowerCase() === 'x' ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10);
+      return Number.isFinite(code) ? String.fromCodePoint(code) : m;
+    }
+    return named[e.toLowerCase()] ?? m;
+  });
+}
+
+// Parses the HTML of drive.google.com/embeddedfolderview (the list Google shows for a public folder).
+// Returns { name, entries: [{ id, name, isFolder, kind }] } where kind is 'file' or a Google-native kind.
+function parsePublicFolder(html) {
+  const title = /<title>([\s\S]*?)<\/title>/i.exec(html);
+  const name = title ? decodeEntities(title[1]).replace(/\s*-\s*Google Drive\s*$/i, '').trim() : '';
+  const tags = [...html.matchAll(/<div\b[^>]*class="[^"]*\bflip-entry\b(?!-)[^"]*"[^>]*>/gi)];
+  const entries = [];
+  const seen = new Set();
+  tags.forEach((m, i) => {
+    const end = i + 1 < tags.length ? tags[i + 1].index : html.length;
+    const segment = html.slice(m.index, end);
+    const href = /href="([^"]+)"/i.exec(segment);
+    const url = href ? decodeEntities(href[1]) : '';
+    const isFolder = /\/folders\//.test(url);
+    const idFromUrl = /\/(?:folders|d)\/([\w-]{10,})/.exec(url);
+    const idFromAttr = /\bid="entry-([\w-]+)"/.exec(m[0]);
+    const id = (idFromUrl && idFromUrl[1]) || (idFromAttr && idFromAttr[1]);
+    const label = /class="flip-entry-title"[^>]*>([\s\S]*?)<\/div>/i.exec(segment);
+    const entryName = label ? decodeEntities(label[1].replace(/<[^>]+>/g, '')).trim() : '';
+    if (!id || !entryName || seen.has(id)) return;
+    seen.add(id);
+    const kind = /docs\.google\.com\/(document|spreadsheets|presentation|drawings)\//.exec(url);
+    const kinds = { document: 'document', spreadsheets: 'spreadsheet', presentation: 'presentation', drawings: 'drawing' };
+    entries.push({ id, name: entryName, isFolder, kind: kind ? kinds[kind[1]] : 'file' });
+  });
+  return { name, entries };
+}
 
 class DriveError extends Error {
   constructor(message, { status = 0, reason = '', retryable = false } = {}) {
@@ -378,6 +426,53 @@ class DriveClient {
     return { id, name, size, mimeType: res.headers.get('content-type') || 'application/octet-stream', resourceKey, public: true };
   }
 
+  // Lists a folder shared with "Anyone with the link" without any sign-in or API key.
+  async publicFolder(id, { resourceKey, signal } = {}) {
+    const res = await fetch(withQuery(PUBLIC_FOLDER_VIEW, { id, resourcekey: resourceKey }), { signal, redirect: 'follow' });
+    if (!res.ok) {
+      await res.body?.cancel().catch(() => {});
+      throw new DriveError(res.status === 404 || res.status === 403 ? 'Thư mục không tồn tại hoặc không được chia sẻ công khai.' : `HTTP ${res.status}`, {
+        status: res.status,
+        retryable: res.status === 429 || res.status >= 500,
+      });
+    }
+    const html = await res.text();
+    const parsed = parsePublicFolder(html);
+    if (!parsed.entries.length && !/flip-entries|flip-folder|flip-list/i.test(html)) {
+      throw new DriveError('Không đọc được thư mục này. Có thể nó không được chia sẻ công khai, hãy kết nối Google Drive để tải.', { status: 403 });
+    }
+    return parsed;
+  }
+
+  // Downloads a Google Docs/Sheets/Slides file shared publicly, exported to Office/PDF/OpenDocument.
+  async publicExport(kind, id, { format = 'office', resourceKey, signal } = {}) {
+    const spec = PUBLIC_DOC_EXPORT[kind];
+    if (!spec) throw new DriveError('Loại tài liệu này không tải được.');
+    const fmt = spec.formats[format] || spec.formats.office;
+    const base = `https://docs.google.com/${spec.path}/d/${encodeURIComponent(id)}`;
+    const url = withQuery(spec.style === 'path' ? `${base}/export/${fmt}` : `${base}/export`, { format: spec.style === 'path' ? undefined : fmt, resourcekey: resourceKey });
+    const res = await fetch(url, { signal, redirect: 'follow' });
+    const private403 = () => new DriveError('Tài liệu không được chia sẻ công khai. Hãy kết nối Google Drive để tải.', { status: 403 });
+    if (!res.ok) {
+      await res.body?.cancel().catch(() => {});
+      if ([401, 403, 404].includes(res.status)) throw private403();
+      throw new DriveError(`HTTP ${res.status}`, { status: res.status, retryable: res.status === 429 || res.status >= 500 });
+    }
+    if ((res.headers.get('content-type') || '').includes('text/html')) {
+      await res.body?.cancel().catch(() => {});
+      throw private403(); // redirected to the sign-in page
+    }
+    return res;
+  }
+
+  async publicExportProbe(kind, id, opts = {}) {
+    const ctrl = new AbortController();
+    const res = await this.publicExport(kind, id, { ...opts, format: this.settings.get('exportFormat'), signal: ctrl.signal });
+    const name = parseContentDisposition(res.headers.get('content-disposition')) || id;
+    ctrl.abort();
+    return { id, name, size: null, mimeType: `application/vnd.google-apps.${kind}`, resourceKey: opts.resourceKey || null, public: true, publicKind: kind };
+  }
+
   // Starts a resumable upload session and returns its URI. existingId -> upload a new revision of that file.
   async startUpload({ name, parentId, size, mimeType, modifiedTime, existingId }) {
     const meta = existingId ? { modifiedTime } : { name, parents: [parentId], modifiedTime };
@@ -440,6 +535,7 @@ module.exports = {
   isGoogleNative,
   exportTarget,
   parseContentDisposition,
+  parsePublicFolder,
   sleep,
   backoff,
 };
