@@ -45,11 +45,13 @@ Các thứ ít dùng (Cài đặt, Lịch tự động, Đồng bộ thư mục,
 
 ## Cài đặt và chạy
 
-### Cách 1: tải file .exe đã build sẵn
+### Cách 1: file .exe chạy thẳng (khuyên dùng)
 
-Mỗi lần có code mới được push, GitHub Actions tự build bản Windows. Vào tab **Actions** của repo → chọn lần chạy mới nhất → tải artifact **DriveDock-windows** (gồm bản cài đặt và bản portable).
+Bấm đúp **`DriveDock-Portable-x.y.z.exe`**, không cần cài gì thêm (không cần Node.js). Lần đầu mở hơi chậm vài giây vì app tự giải nén. Cài đặt, hàng đợi và lịch được lưu ở `%APPDATA%\DriveDock` nên mở lại vẫn còn.
 
-### Cách 2: chạy trên máy (Windows, không cần GitHub)
+Windows có thể hiện cảnh báo xanh **"Windows protected your PC"** vì file chưa có chữ ký số: bấm **More info → Run anyway**. Nếu để file ở chỗ khác sau khi bật "tự mở khi đăng nhập máy", hãy mở lại app một lần để nó ghi nhớ vị trí mới.
+
+### Cách 2: chạy từ mã nguồn trên Windows (không cần GitHub)
 
 1. Cài [Node.js](https://nodejs.org) bản **LTS** (bấm Next cho đến hết).
 2. Giải nén file zip mã nguồn ra một thư mục bất kỳ.

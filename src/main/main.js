@@ -156,7 +156,9 @@ function applyRuntimeSettings() {
   }
   // Only a packaged app registers itself; in development this would register the Electron binary.
   if (app.isPackaged) {
-    app.setLoginItemSettings({ openAtLogin: Boolean(settings.get('startWithSystem')), args: ['--hidden'] });
+    // The portable build runs from a temporary folder; PORTABLE_EXECUTABLE_FILE is the .exe the user actually started.
+    const exe = process.env.PORTABLE_EXECUTABLE_FILE || process.execPath;
+    app.setLoginItemSettings({ openAtLogin: Boolean(settings.get('startWithSystem')), path: exe, args: ['--hidden'] });
   }
 }
 
