@@ -8,6 +8,8 @@ const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 
+const BUILTIN = require('./oauth-client');
+
 const AUTH_URL = 'https://accounts.google.com/o/oauth2/v2/auth';
 const TOKEN_URL = 'https://oauth2.googleapis.com/token';
 const REVOKE_URL = 'https://oauth2.googleapis.com/revoke';
@@ -54,11 +56,13 @@ class Auth {
     fs.writeFileSync(this.file, this.box.encrypt(JSON.stringify({ tokens: this.tokens, user: this.user })));
   }
 
+  // The user's own client (Settings) wins; otherwise the one built into the app, if any.
   _client() {
-    const clientId = (this.settings.get('clientId') || '').trim();
-    const clientSecret = (this.settings.get('clientSecret') || '').trim();
+    const own = (this.settings.get('clientId') || '').trim();
+    const clientId = own || BUILTIN.clientId.trim();
+    const clientSecret = own ? (this.settings.get('clientSecret') || '').trim() : BUILTIN.clientSecret.trim();
     if (!clientId) {
-      const err = new Error('Chưa cấu hình OAuth Client ID. Mở Cài đặt để nhập Client ID/Secret.');
+      const err = new Error('Chưa có OAuth Client ID. Cần thiết lập Google một lần (xem hướng dẫn trong app).');
       err.code = 'NO_CLIENT';
       throw err;
     }
@@ -73,7 +77,8 @@ class Auth {
     return {
       loggedIn: this.isLoggedIn(),
       user: this.user,
-      configured: Boolean((this.settings.get('clientId') || '').trim()),
+      configured: Boolean((this.settings.get('clientId') || '').trim() || BUILTIN.clientId.trim()),
+      builtin: Boolean(BUILTIN.clientId.trim()),
     };
   }
 

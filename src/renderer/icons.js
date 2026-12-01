@@ -103,6 +103,7 @@ const EXT_MAP = {};
 for (const [type, list] of Object.entries(EXT_TYPES)) for (const ext of list.split(' ')) EXT_MAP[ext] = type;
 
 function fileType({ name = '', mimeType = '', isDir = false }) {
+  mimeType = mimeType || '';
   if (isDir) return 'folder';
   if (mimeType === 'application/vnd.google-apps.document') return 'doc';
   if (mimeType === 'application/vnd.google-apps.spreadsheet') return 'sheet';

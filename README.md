@@ -17,8 +17,10 @@ Các thứ ít dùng (Cài đặt, Lịch tự động, Đồng bộ thư mục,
 
 ## Tính năng
 
-- **Dán link là tải, không cần đăng nhập**: file, **thư mục công khai** (cả thư mục con) và Google Docs/Sheets/Slides chia sẻ công khai đều tải được mà không cần tài khoản hay API key. Dán xong là vào hàng đợi, lưu ở thư mục "Lưu vào". Muốn xem tên và dung lượng trước khi tải thì nhấn Shift+Enter, hoặc tắt "Dán link là tải ngay" trong Cài đặt. Nếu Google giới hạn danh sách thư mục công khai (đúng 50 mục), app báo để anh kết nối tài khoản tải cho đủ.
-- **Bắt clipboard**: bật công tắc trên màn hình chính, từ đó link Google Drive nào anh copy ở bất cứ đâu (trình duyệt, Zalo…) sẽ tự vào hàng đợi.
+- **Dán link, chọn file, tải**: file, **thư mục công khai** (cả thư mục con) và Google Docs/Sheets/Slides chia sẻ công khai đều tải được mà **không cần tài khoản hay API key**. Dán link xong, app hiện cây thư mục để anh **tick chọn file hoặc thư mục con** muốn tải (mặc định chọn hết), rồi mới tải. Nhiều link thì mỗi link là một cây. Muốn bỏ bước chọn thì bật "Dán link là tải ngay" trong Cài đặt (không khuyên dùng). Google có thể chỉ cho xem 50 mục đầu của thư mục công khai; app báo khi gặp đúng 50.
+- **Hàng đợi tự chạy tuần tự**: link 1 tải xong thì tự sang link 2, không phải bấm gì. Mặc định 3 file chạy cùng lúc (chỉnh được). Đóng app giữa chừng thì lần sau mở lại tự tải tiếp (có thể tắt trong Cài đặt).
+- **Tăng tốc**: file từ 16 MB trở lên được tải bằng nhiều kết nối song song (mặc định 4, chỉnh 1–8), cả với link công khai lẫn khi đã kết nối tài khoản; nếu Google không cho tải theo đoạn thì tự quay về một luồng. Tải lên thì chạy nhiều file song song và gửi theo từng phần lớn (8–128 MB); một file đơn lẻ chỉ gửi tuần tự được vì Google quy định như vậy.
+- **Bắt clipboard**: bật công tắc trên màn hình chính, từ đó link Google Drive nào anh copy ở bất cứ đâu (trình duyệt, Zalo…) sẽ làm app bật lên với danh sách để anh chọn file (hoặc tải ngay nếu anh đã bật "tải ngay").
 - **Tải bằng link**: file, thư mục (tải cả cây thư mục con), link Docs/Sheets/Slides, link có `resourcekey`, dán nhiều link cùng lúc. Link được kiểm tra trước để anh thấy tên và dung lượng trước khi tải.
 - **Không cần đăng nhập với file công khai**: file "Bất kỳ ai có link" tải được ngay, kể cả file lớn có cảnh báo "không quét được virus". Thư mục công khai cần đăng nhập hoặc một API key.
 - **Hai khung, kéo thả**: bên trái là máy tính, bên phải là Google Drive (Drive của tôi, Được chia sẻ, Bộ nhớ dùng chung). Kéo từ khung này sang khung kia để tải lên / tải xuống, kéo thẳng vào một thư mục, hoặc kéo file từ Explorer vào khung Drive.
@@ -68,7 +70,17 @@ npm start
 
 Tự build file cài đặt: `npm run dist:win` (kết quả nằm trong thư mục `dist/`).
 
-## Kết nối Google Drive (làm một lần)
+## Tạo file .exe trên máy Windows
+
+Bấm đúp **`Build-exe-Windows.bat`** (cần Node.js). Sau vài phút, thư mục `dist` có **`DriveDock-Setup-x.y.z.exe`** (cài đặt, có shortcut) và **`DriveDock-Portable-x.y.z.exe`** (chạy thẳng). Hoặc gõ `npm run dist:win`. Không cần quyền admin, không cần Wine.
+
+## Dành cho người phát hành: bỏ bước thiết lập Google cho người dùng
+
+Mỗi ứng dụng muốn vào Drive của người dùng đều cần một "OAuth client" của Google. Nếu để người dùng tự tạo thì rất mệt. Cách gọn: **người phát hành tạo một client duy nhất, điền vào `src/main/oauth-client.js`** (hai dòng `clientId`, `clientSecret`) rồi build. Từ đó người dùng chỉ bấm **Kết nối Google**, trình duyệt của họ (Chrome, Firefox, Edge…) mở trang xin phép của Google, bấm Cho phép là xong.
+
+Lưu ý về Google: khi app ở chế độ *Testing*, chỉ các email trong danh sách *Test users* (tối đa 100) đăng nhập được và phiên hết hạn sau 7 ngày. Chuyển sang *In production* thì hết hạn chế đó, nhưng Google sẽ hiện cảnh báo "ứng dụng chưa xác minh" cho đến khi app qua xét duyệt. Quyền đọc/ghi toàn bộ Drive thuộc nhóm "restricted" nên việc xét duyệt đầy đủ (cần cho app phát hành rộng rãi) mất thời gian và có thể tốn phí đánh giá bảo mật.
+
+## Kết nối Google Drive (làm một lần, khi app chưa có client dựng sẵn)
 
 DriveDock dùng OAuth Client của chính anh (miễn phí), nên hạn mức API là của riêng anh và không đi qua máy chủ trung gian nào.
 

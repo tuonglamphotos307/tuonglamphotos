@@ -294,19 +294,34 @@ function createRunners({ drive, settings }) {
 
   async function downloadPublic(task, ctx) {
     if (task.isFolder) return scanPublicFolder(task, ctx);
+    const connections = settings.get('connectionsPerFile') || 1;
+    const publicRange = (o) => drive.publicMedia(task.fileId, { resourceKey: task.resourceKey, ...o });
+    const segmentedOpts = { drive, connections, markRetryable, throttle: limitDown, media: publicRange };
+
+    // Resuming a multi-connection download: the ranges and sizes were saved, no new probe needed.
+    if (!task.publicKind && Array.isArray(task.segments) && task.finalPath && task.size) {
+      if (await downloadSegmented(task, ctx, segmentedOpts)) {
+        const finalPath = await finishFile(task, task.finalPath);
+        ctx.update({ finalPath, dest: finalPath, note: null });
+        return { note: `Tải bằng ${connections} kết nối` };
+      }
+    }
+
     let start = 0;
-    if (task.partPath && !task.publicKind) {
+    if (task.partPath && !task.publicKind && !task.segments) {
       const st = await fs.promises.stat(task.partPath).catch(() => null);
       if (st) start = st.size;
     }
-    let res;
-    try {
-      res = task.publicKind
-        ? await drive.publicExport(task.publicKind, task.fileId, { format: settings.get('exportFormat'), resourceKey: task.resourceKey, signal: ctx.signal })
-        : await drive.publicMedia(task.fileId, { resourceKey: task.resourceKey, start, signal: ctx.signal });
-    } catch (e) {
-      throw markRetryable(e, ctx.signal);
-    }
+    const open = async (from) => {
+      try {
+        return task.publicKind
+          ? await drive.publicExport(task.publicKind, task.fileId, { format: settings.get('exportFormat'), resourceKey: task.resourceKey, signal: ctx.signal })
+          : await drive.publicMedia(task.fileId, { resourceKey: task.resourceKey, start: from, signal: ctx.signal });
+      } catch (e) {
+        throw markRetryable(e, ctx.signal);
+      }
+    };
+    let res = await open(start);
     if (start > 0 && res.status !== 206) start = 0;
 
     let total = task.size;
@@ -328,6 +343,19 @@ function createRunners({ drive, settings }) {
       }
     }
     ctx.update({ size: total ?? null });
+
+    // Big file: fetch it over several connections. If Google ignores Range requests, fall back to one stream.
+    if (!task.publicKind && start === 0 && connections > 1 && total >= SEGMENTED_MIN_SIZE && !task.noSegments) {
+      await res.body?.cancel().catch(() => {});
+      ctx.update({ note: `${connections} kết nối song song` });
+      if (await downloadSegmented(task, ctx, segmentedOpts)) {
+        const finalPath = await finishFile(task, target);
+        ctx.update({ finalPath, dest: finalPath, note: null });
+        return { note: `Tải bằng ${connections} kết nối` };
+      }
+      res = await open(0);
+    }
+
     await streamToPart(task, res, start, total ?? null, ctx, null);
     const finalPath = await finishFile(task, target);
     ctx.update({ finalPath, dest: finalPath });

@@ -112,14 +112,16 @@ class TransferQueue extends EventEmitter {
     let queued = 0;
     let speed = 0;
     let errors = 0;
+    let paused = 0;
     for (const t of this.tasks.values()) {
       if (t.status === 'running') {
         running++;
         speed += t.speed || 0;
       } else if (t.status === 'queued') queued++;
       else if (t.status === 'error') errors++;
+      else if (t.status === 'paused') paused++;
     }
-    return { running, queued, errors, speed, total: this.tasks.size, gated: !this.gate() };
+    return { running, queued, errors, paused, speed, total: this.tasks.size, gated: !this.gate() };
   }
 
   // specs: partial tasks { type, name, source, dest, ... }. `after`: insert after this task id (used for folder children).

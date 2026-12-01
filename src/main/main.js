@@ -11,6 +11,7 @@ const { TransferQueue } = require('./queue');
 const { createRunners, downloadSpec, uploadSpec } = require('./transfers');
 const { parseManyLinks } = require('./links');
 const local = require('./local');
+const { sanitizeName } = require('./fsutil');
 const { buildPlan } = require('./sync');
 const { Scheduler, inWindow } = require('./schedule');
 const { summarizeBatch, formatBatch } = require('./notify');
@@ -215,8 +216,10 @@ function tokenBox() {
   };
 }
 
-function downloadSpecsFor(items, destDir) {
+function downloadSpecsFor(items, baseDir) {
   return items.map((it) => {
+    // relDir: folders the user's selection sits in (e.g. ['Album', 'Day 1']), created under the chosen folder.
+    const destDir = Array.isArray(it.relDir) && it.relDir.length ? path.join(baseDir, ...it.relDir.map(sanitizeName)) : baseDir;
     if (it.public) {
       return {
         type: 'download', public: true, isFolder: Boolean(it.isFolder), publicKind: it.publicKind || null,
@@ -358,6 +361,12 @@ function applyClipboardWatch() {
       if (win && win.isFocused()) return; // copying inside DriveDock itself
       if (!LINK_HINT.test(text) || !parseManyLinks(text).length) return;
       try {
+        if (!settings.get('autoDownloadOnPaste')) {
+          // Default: bring the window up with the file list so the user chooses what to download.
+          showWindow();
+          send('links:preview', text);
+          return;
+        }
         const r = await quickAdd(text);
         send('links:captured', r);
         if (r.added) notify('Đã bắt link Google Drive', `${r.added} mục đã vào hàng đợi → ${r.destDir}`);
@@ -410,6 +419,34 @@ function registerIpc() {
     send('auth:changed', auth.status());
     return out;
   });
+  // Google names the downloaded file client_secret_<id>.apps.googleusercontent.com.json: look for it in Downloads.
+  handle('settings:findCredentials', () => {
+    const dir = app.getPath('downloads');
+    let names = [];
+    try {
+      names = fs.readdirSync(dir).filter((n) => /^client_secret.*\.json$/i.test(n) || /^credentials\.json$/i.test(n));
+    } catch {
+      return [];
+    }
+    return names
+      .map((n) => ({ name: n, path: path.join(dir, n), mtime: fs.statSync(path.join(dir, n)).mtimeMs }))
+      .filter((f) => {
+        try {
+          const j = JSON.parse(fs.readFileSync(f.path, 'utf8'));
+          return Boolean((j.installed || j.web || j).client_id);
+        } catch {
+          return false;
+        }
+      })
+      .sort((a, b) => b.mtime - a.mtime)
+      .map(({ name, path: p }) => ({ name, path: p }));
+  });
+  handle('settings:importCredentialsFrom', (file) => {
+    const json = JSON.parse(fs.readFileSync(file, 'utf8'));
+    const c = json.installed || json.web || json;
+    if (!c.client_id) throw new Error('File không chứa client_id. Hãy tải file JSON của OAuth client loại "Desktop app".');
+    return settings.set({ clientId: c.client_id, clientSecret: c.client_secret || '' });
+  });
   handle('settings:importCredentials', async () => {
     const r = await dialog.showOpenDialog(win, {
       title: 'Chọn file credentials.json (OAuth client – Desktop app)',
@@ -452,6 +489,15 @@ function registerIpc() {
   // Resolves pasted links into downloadable items (metadata only, nothing is downloaded yet).
   handle('links:resolve', (text) => resolveLinks(text));
   handle('links:quickAdd', ({ text }) => quickAdd(text));
+  // Children of a folder, for the "choose what to download" tree (public folders need no sign-in).
+  handle('links:browse', async ({ item }) => {
+    if (item.public) {
+      const f = await drive.publicFolder(item.id, { resourceKey: item.resourceKey });
+      return f.entries.map((e) => ({ id: e.id, name: e.name, isFolder: e.isFolder, public: true, publicKind: e.kind !== 'file' ? e.kind : null, mimeType: e.isFolder ? FOLDER_MIME : '', size: null }));
+    }
+    const files = await drive.list({ id: item.id, driveId: item.driveId, resourceKey: item.resourceKey });
+    return files.map((f) => ({ ...f, size: f.size != null ? Number(f.size) : null, isFolder: f.mimeType === FOLDER_MIME }));
+  });
   handle('clipboard:read', () => clipboard.readText());
   handle('transfer:download', ({ items, destDir }) => queue.add(downloadSpecsFor(items, destDir)).length);
 
@@ -546,7 +592,7 @@ app.whenReady().then(() => {
     hooks,
     getConcurrency: () => settings.get('concurrency'),
     getMaxRetries: () => settings.get('maxRetries'),
-    getAutoResume: () => settings.get('autoResume'),
+    getAutoResume: () => settings.get('resumeOnStart'),
     gate: () => !settings.get('windowEnabled') || inWindow(Date.now(), settings.get('windowStart'), settings.get('windowEnd')),
   });
   queue.on('update', (u) => {

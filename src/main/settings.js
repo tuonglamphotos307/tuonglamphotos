@@ -11,7 +11,7 @@ const DEFAULTS = {
   connectionsPerFile: 4,
   downloadLimitKBps: 0, // 0 = unlimited
   uploadLimitKBps: 0,
-  pasteAndGo: true, // pasting a link queues it at once instead of opening a preview
+  autoDownloadOnPaste: false, // true = pasting a link downloads everything at once; false = show the file list to choose from first
   clipboardWatch: false, // queue Google Drive links copied anywhere on the computer
   notifications: true, // OS notification when a batch finishes or a scheduled job fails
   closeToTray: false, // closing the window keeps DriveDock running in the tray (schedules keep working)
@@ -23,7 +23,7 @@ const DEFAULTS = {
   conflict: 'rename', // rename | overwrite | skip
   exportFormat: 'office', // office | pdf | open
   verifyMd5: true,
-  autoResume: false,
+  resumeOnStart: true, // unfinished transfers continue by themselves when the app opens
   defaultDownloadDir: '',
   maxRetries: 6,
 };

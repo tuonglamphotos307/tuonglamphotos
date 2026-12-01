@@ -30,7 +30,9 @@ const remaining = (segs) => segs.reduce((sum, s) => sum + Math.max(0, s.end - s.
 
 // Resolves true when the whole file is in task.partPath, false if the server ignores Range requests
 // (the caller then falls back to a single stream). Throws on errors, leaving task.segments resumable.
-async function downloadSegmented(task, ctx, { drive, connections, markRetryable, throttle }) {
+async function downloadSegmented(task, ctx, { drive, connections, markRetryable, throttle, media }) {
+  // media({ start, end, signal }) -> Response. Default: the authenticated Drive API.
+  const fetchRange = media || ((o) => drive.media(task.fileId, { resourceKey: task.resourceKey, acknowledgeAbuse: task.acknowledgeAbuse, ...o }));
   const size = task.size;
   let segs = task.segments;
   const st = await fs.promises.stat(task.partPath).catch(() => null);
@@ -90,13 +92,7 @@ async function downloadSegmented(task, ctx, { drive, connections, markRetryable,
     stop.signal.addEventListener('abort', abortConn, { once: true });
     const before = seg.pos;
     try {
-      const res = await drive.media(task.fileId, {
-        resourceKey: task.resourceKey,
-        start: seg.pos,
-        end: seg.end - 1,
-        signal: conn.signal,
-        acknowledgeAbuse: task.acknowledgeAbuse,
-      });
+      const res = await fetchRange({ start: seg.pos, end: seg.end - 1, signal: conn.signal });
       if (res.status !== 206) {
         await res.body?.cancel().catch(() => {});
         throw new RangeUnsupported('range not supported');

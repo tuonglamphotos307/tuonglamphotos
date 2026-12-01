@@ -132,3 +132,27 @@ test('time window gate: nothing starts outside it, running work stops and resume
   await until(() => gates.size === 2);
   q.cancel('all');
 });
+
+test('stats report paused items so the UI can offer to resume them', async () => {
+  const { runner, gates } = controllable();
+  const q = new TransferQueue({ runners: { download: runner }, getConcurrency: () => 1 });
+  const [a] = q.add([{ type: 'download', name: 'a' }]);
+  await until(() => gates.has('a'));
+  q.pause([a.id]);
+  await until(() => q.stats().paused === 1 && q.stats().running === 0);
+  q.resume([a.id]);
+  await until(() => q.stats().running === 1 && q.stats().paused === 0);
+  q.cancel('all');
+});
+
+test('with resume-on-start, unfinished tasks come back queued instead of paused', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dd-q-'));
+  const file = path.join(dir, 'queue.json');
+  const { runner, gates } = controllable();
+  const q = new TransferQueue({ file, runners: { download: runner } });
+  q.add([{ type: 'download', name: 'a' }, { type: 'download', name: 'b' }]);
+  await until(() => gates.has('a'));
+  q.shutdown();
+  const again = new TransferQueue({ file, runners: { download: runner }, getAutoResume: () => true });
+  assert.deepEqual([...again.tasks.values()].map((t) => t.status).sort(), ['queued', 'queued']);
+});

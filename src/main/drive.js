@@ -386,8 +386,8 @@ class DriveClient {
 
   // Downloads a publicly shared file without login ("Anyone with the link").
   // Handles Google's "can't scan for viruses" interstitial for large files.
-  async publicMedia(id, { resourceKey, start = 0, signal } = {}) {
-    const headers = start > 0 ? { Range: `bytes=${start}-` } : {};
+  async publicMedia(id, { resourceKey, start = 0, end = null, signal } = {}) {
+    const headers = start > 0 || end != null ? { Range: `bytes=${start}-${end ?? ''}` } : {};
     let url = withQuery(PUBLIC_DL, { id, export: 'download', confirm: 't', resourcekey: resourceKey });
     for (let hop = 0; hop < 3; hop++) {
       const res = await fetch(url, { headers, signal, redirect: 'follow' });

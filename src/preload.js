@@ -25,6 +25,8 @@ contextBridge.exposeInMainWorld('api', {
     get: () => call('settings:get'),
     set: (patch) => call('settings:set', patch),
     importCredentials: () => call('settings:importCredentials'),
+    findCredentials: () => call('settings:findCredentials'),
+    importCredentialsFrom: (file) => call('settings:importCredentialsFrom', file),
   },
   auth: {
     status: () => call('auth:status'),
@@ -44,6 +46,8 @@ contextBridge.exposeInMainWorld('api', {
   links: {
     resolve: (text) => call('links:resolve', text),
     quickAdd: (text) => call('links:quickAdd', { text }),
+    browse: (item) => call('links:browse', { item }),
+    onPreview: on('links:preview'),
     onCaptured: on('links:captured'),
   },
   transfer: {

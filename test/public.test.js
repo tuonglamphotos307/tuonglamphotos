@@ -120,3 +120,44 @@ test('a public Google Doc is exported and named from the response', async () => 
   await runners.download(task, ctxFor(task));
   assert.equal(fs.readFileSync(path.join(dir, 'Phiếu điểm.docx'), 'utf8'), 'DOCX-BYTES');
 });
+
+const crypto = require('crypto');
+const BIG = crypto.randomBytes(24 * 1024 * 1024);
+const bigSettings = { get: (k) => ({ conflict: 'rename', verifyMd5: true, exportFormat: 'office', connectionsPerFile: 4 })[k] };
+const headersFor = (extra = {}) => ({ 'content-type': 'application/octet-stream', 'content-disposition': `attachment; filename="big.bin"; filename*=UTF-8''big.bin`, ...extra });
+
+function publicDrive({ honourRange }) {
+  const calls = [];
+  return {
+    calls,
+    publicMedia: async (_id, { start = 0, end = null }) => {
+      calls.push([start, end]);
+      if (honourRange && (start > 0 || end != null)) {
+        const last = end == null ? BIG.length - 1 : end;
+        return new Response(BIG.subarray(start, last + 1), { status: 206, headers: headersFor({ 'content-range': `bytes ${start}-${last}/${BIG.length}` }) });
+      }
+      return new Response(BIG.subarray(start), { status: 200, headers: headersFor({ 'content-length': String(BIG.length - start) }) });
+    },
+  };
+}
+
+test('a large public file is fetched over several connections', { timeout: 60000 }, async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dd-pub-'));
+  const drive = publicDrive({ honourRange: true });
+  const { runners } = createRunners({ drive, settings: bigSettings });
+  const task = { type: 'download', public: true, fileId: 'F', name: 'F', destDir: dir };
+  const r = await runners.download(task, ctxFor(task));
+  assert.match(r.note, /4 kết nối/);
+  assert.ok(fs.readFileSync(path.join(dir, 'big.bin')).equals(BIG));
+  assert.ok(drive.calls.filter(([, e]) => e != null).length >= 4, 'ranged requests were used');
+});
+
+test('public download falls back to one stream when Google ignores Range', { timeout: 60000 }, async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dd-pub-'));
+  const drive = publicDrive({ honourRange: false });
+  const { runners } = createRunners({ drive, settings: bigSettings });
+  const task = { type: 'download', public: true, fileId: 'F', name: 'F', destDir: dir };
+  await runners.download(task, ctxFor(task));
+  assert.equal(task.noSegments, true);
+  assert.ok(fs.readFileSync(path.join(dir, 'big.bin')).equals(BIG));
+});

@@ -468,6 +468,12 @@ function qRenderStats(stats) {
   if (s.speed) parts.push(fmtSpeed(s.speed));
   $('#q-summary').textContent = parts.join(' · ');
   document.title = s.running && s.speed ? `DriveDock — ${fmtSpeed(s.speed)}` : 'DriveDock';
+  const paused = $('#q-paused');
+  paused.hidden = !(s.paused && !s.running && !s.queued);
+  if (!paused.hidden) {
+    paused.innerHTML = `${icon('pause', 14)}<span>${s.paused} mục đang tạm dừng, chưa tải.</span><button class="btn small" id="q-resume-all">Tiếp tục tất cả</button>`;
+    $('#q-resume-all', paused).onclick = () => api.queue.action('resume').catch((err) => toast(err.message, 'error'));
+  }
   const gated = $('#q-gated');
   gated.hidden = !s.gated;
   if (s.gated) gated.innerHTML = `${icon('clock', 14)}Đang chờ khung giờ ${esc(S.settings.windowStart)}–${esc(S.settings.windowEnd)}. Hàng đợi sẽ tự chạy khi đến giờ.`;
@@ -541,24 +547,72 @@ function expandQueue() {}
 
 // ======================================================================= link download dialog
 
+// Folder tree with tick boxes: state is derived (1 = all, 0 = none, 2 = some) once children are loaded.
+let treeSeq = 0;
+const mkNode = (item, relDir = []) => ({ id: ++treeSeq, item, relDir, kids: null, loading: false, open: false, sel: true, err: null });
+
+function nodeState(n) {
+  if (!n.kids || !n.kids.length) return n.sel ? 1 : 0;
+  let on = 0;
+  let off = 0;
+  for (const k of n.kids) {
+    const st = nodeState(k);
+    if (st === 2) return 2;
+    if (st === 1) on++;
+    else off++;
+  }
+  return on && off ? 2 : on ? 1 : 0;
+}
+
+function setNodeSel(n, v) {
+  n.sel = v;
+  if (n.kids) n.kids.forEach((k) => setNodeSel(k, v));
+}
+
+// What to send to the queue: whole folders when everything inside is ticked, otherwise the ticked items.
+function collectSelection(n, out) {
+  const st = nodeState(n);
+  if (st === 0) return;
+  if (!n.item.isFolder || st === 1) {
+    out.push({ ...n.item, relDir: n.relDir });
+    return;
+  }
+  n.kids.forEach((k) => collectSelection(k, out));
+}
+
+function tallySelection(n, acc) {
+  const st = nodeState(n);
+  if (st === 0) return;
+  if (!n.item.isFolder) {
+    acc.files++;
+    acc.bytes += Number(n.item.size) || 0;
+  } else if (n.kids) n.kids.forEach((k) => tallySelection(k, acc));
+  else acc.folders++; // not opened: it will be downloaded whole
+}
+
 function openLinkModal(prefill = '') {
-  let results = [];
+  let roots = [];
+  let failed = [];
   let seq = 0;
-  const initialDest = currentDest();
+  const byId = new Map();
 
   const { modal, close } = openModal(`
     <div class="modal-head">
       <span class="pane-icon drive" data-icon="link"></span>
-      <div><h3>Tải từ link Google Drive</h3><p>Dán một hoặc nhiều link file / thư mục (mỗi link một dòng). Hỗ trợ link chia sẻ, Docs/Sheets/Slides và ID.</p></div>
+      <div><h3>Chọn những gì cần tải</h3><p>Dán link Google Drive (mỗi link một dòng). Với thư mục, anh tick chọn file hoặc thư mục con muốn tải; mặc định là chọn hết.</p></div>
     </div>
     <div class="modal-body">
       <textarea class="input" id="lk-text" placeholder="https://drive.google.com/drive/folders/…&#10;https://drive.google.com/file/d/…/view?usp=sharing" spellcheck="false"></textarea>
-      <div class="resolved" id="lk-res"></div>
+      <div id="lk-tools" class="tree-tools" hidden>
+        <span id="lk-sum" class="tree-sum"></span>
+        <span><button class="link-btn" id="lk-all">Chọn tất cả</button><button class="link-btn" id="lk-none">Bỏ chọn tất cả</button></span>
+      </div>
+      <div class="tree" id="lk-tree" hidden></div>
+      <div class="resolved" id="lk-bad"></div>
       <label class="field"><span>Lưu vào</span>
         <div class="inline">
           <input class="input" id="lk-dest" spellcheck="false" />
           <button class="btn" id="lk-pick">Chọn…</button>
-          ${localState.path ? '<button class="btn" id="lk-here" title="Dùng thư mục đang mở ở khung Máy của anh">Thư mục đang mở</button>' : ''}
         </div>
       </label>
     </div>
@@ -566,66 +620,137 @@ function openLinkModal(prefill = '') {
       <small id="lk-note" style="color:var(--muted)"></small>
       <div class="spacer"></div>
       <button class="btn" data-close>Huỷ</button>
-      <button class="btn" id="lk-browse" hidden><span data-icon="folder"></span>Mở trong khung Drive</button>
       <button class="btn primary" id="lk-go" disabled><span data-icon="download"></span>Tải xuống</button>
     </div>`);
 
   const text = $('#lk-text', modal);
-  const res = $('#lk-res', modal);
+  const tree = $('#lk-tree', modal);
+  const tools = $('#lk-tools', modal);
+  const bad = $('#lk-bad', modal);
   const dest = $('#lk-dest', modal);
   const go = $('#lk-go', modal);
-  const browse = $('#lk-browse', modal);
-  const note = $('#lk-note', modal);
-  dest.value = initialDest;
-  note.textContent = S.auth.loggedIn ? '' : 'Chưa kết nối Drive: chỉ tải được file công khai.';
+  dest.value = currentDest();
+  $('#lk-note', modal).textContent = S.auth.loggedIn ? '' : 'Chưa kết nối Drive: tải được file và thư mục chia sẻ công khai.';
 
-  const renderResults = () => {
-    res.innerHTML = results
-      .map((r, i) => {
-        if (!r.ok) {
-          const needLogin = !S.auth.loggedIn && (r.code === 'NEED_LOGIN' || /chia sẻ công khai|không tồn tại/i.test(r.error));
-          return `<div class="res-item bad">${icon('alert', 18, 'style="color:var(--danger)"')}
-            <div style="min-width:0"><div class="nm">${esc(r.input)}</div><div class="meta">${esc(r.error)}</div></div>
-            ${needLogin ? `<button class="btn small" data-login="${i}">Kết nối Drive</button>` : ''}</div>`;
-        }
-        const it = r.item;
+  const flatten = (nodes, depth, out) => {
+    for (const n of nodes) {
+      out.push({ n, depth });
+      if (n.open && n.loading) out.push({ depth: depth + 1, info: 'Đang đọc thư mục…' });
+      if (n.open && n.err) out.push({ depth: depth + 1, info: n.err, error: true });
+      if (n.open && n.kids) {
+        if (!n.kids.length) out.push({ depth: depth + 1, info: 'Thư mục trống' });
+        flatten(n.kids, depth + 1, out);
+      }
+    }
+    return out;
+  };
+
+  const render = () => {
+    const rows = flatten(roots, 0, []);
+    byId.clear();
+    tree.hidden = tools.hidden = !rows.length;
+    tree.innerHTML = rows
+      .map(({ n, depth, info, error }) => {
+        const pad = `style="padding-left:${12 + depth * 22}px"`;
+        if (!n) return `<div class="tr info${error ? ' err' : ''}" ${pad}>${esc(info)}</div>`;
+        byId.set(String(n.id), n);
+        const it = n.item;
+        const st = nodeState(n);
         const type = it.isFolder ? 'folder' : fileType({ name: it.name, mimeType: it.mimeType });
-        const meta = [
-          it.isFolder ? 'Thư mục — tải toàn bộ bên trong' : it.size != null ? fmtSize(Number(it.size)) : it.mimeType?.startsWith('application/vnd.google-apps') ? 'Google Docs — sẽ xuất sang Office' : '',
-          it.public ? 'công khai, không cần đăng nhập' : '',
-        ].filter(Boolean).join(' · ');
-        return `<div class="res-item">${typeTile(type, 18)}<div style="min-width:0"><div class="nm" title="${esc(it.name)}">${esc(it.name)}</div><div class="meta">${esc(meta)}</div></div><span class="tag">${icon('check', 16)}</span></div>`;
+        const size = it.isFolder ? '' : it.size != null ? fmtSize(Number(it.size)) : it.publicKind || String(it.mimeType || '').startsWith('application/vnd.google-apps') ? 'Docs → Office' : '';
+        return `<div class="tr${it.isFolder ? ' fold' : ''}" data-id="${n.id}" ${pad}>
+          <button class="tw" data-a="open" ${it.isFolder ? '' : 'disabled'}>${it.isFolder ? icon(n.open ? 'chevronDown' : 'chevronRight', 14) : ''}</button>
+          <input type="checkbox" class="tk" data-a="sel" data-st="${st}" ${st === 1 ? 'checked' : ''} />
+          ${typeTile(type, 16)}
+          <span class="nm" title="${esc(it.name)}">${esc(it.name)}</span>
+          <span class="sz">${esc(size)}</span>
+        </div>`;
       })
       .join('');
-    for (const b of $$('[data-login]', res)) b.onclick = () => connect(b).then(() => resolveNow());
-    const ok = results.filter((r) => r.ok);
-    go.disabled = !ok.length;
-    go.innerHTML = `${icon('download', 16)}Tải xuống${ok.length > 1 ? ` (${ok.length})` : ''}`;
-    browse.hidden = !(ok.length === 1 && ok[0].item.isFolder && S.auth.loggedIn);
+    for (const c of $$('.tk[data-st="2"]', tree)) c.indeterminate = true;
+
+    const acc = { files: 0, folders: 0, bytes: 0 };
+    roots.forEach((r) => tallySelection(r, acc));
+    $('#lk-sum', modal).textContent = `Đã chọn ${acc.files} file${acc.bytes ? ` (${fmtSize(acc.bytes)})` : ''}${acc.folders ? ` + ${acc.folders} thư mục chưa mở (tải trọn bộ)` : ''}`;
+    go.disabled = acc.files + acc.folders === 0;
+    go.innerHTML = `${icon('download', 16)}Tải xuống${acc.files ? ` ${acc.files} file` : ''}`;
+
+    bad.innerHTML = failed
+      .map((r, i) => {
+        const needLogin = !S.auth.loggedIn && (r.code === 'NEED_LOGIN' || /chia sẻ công khai/i.test(r.error));
+        return `<div class="res-item bad">${icon('alert', 18, 'style="color:var(--danger)"')}
+          <div style="min-width:0"><div class="nm">${esc(r.input)}</div><div class="meta">${esc(r.error)}</div></div>
+          ${needLogin ? `<button class="btn small" data-login="${i}">Kết nối Drive</button>` : '<span></span>'}</div>`;
+      })
+      .join('');
+    for (const b of $$('[data-login]', bad)) b.onclick = () => connect(b).then(() => resolveNow());
   };
+
+  const load = async (n) => {
+    if (!n.item.isFolder || n.kids || n.loading) return;
+    n.loading = true;
+    n.err = null;
+    render();
+    try {
+      const entries = await api.links.browse(n.item);
+      entries.sort((x, y) => (y.isFolder - x.isFolder) || collator.compare(x.name, y.name));
+      n.kids = entries.map((e) => {
+        const k = mkNode(e, [...n.relDir, n.item.name]);
+        k.sel = n.sel; // children start as ticked as their folder was
+        return k;
+      });
+      if (entries.length === 50 && n.item.public) n.err = 'Google chỉ cho xem 50 mục của thư mục công khai này. Nếu còn nhiều hơn, hãy kết nối tài khoản để thấy đủ.';
+    } catch (e) {
+      n.err = e.message;
+    } finally {
+      n.loading = false;
+      render();
+    }
+  };
+
+  tree.onclick = (e) => {
+    const row = e.target.closest('.tr[data-id]');
+    if (!row) return;
+    const n = byId.get(row.dataset.id);
+    if (!n) return;
+    const onBox = e.target.closest('.tk');
+    if (onBox) {
+      setNodeSel(n, nodeState(n) !== 1); // ticking a half-ticked folder selects everything
+      render();
+    } else if (n.item.isFolder) {
+      n.open = !n.open;
+      if (n.open) load(n);
+      else render();
+    } else {
+      setNodeSel(n, !n.sel);
+      render();
+    }
+  };
+  $('#lk-all', modal).onclick = () => { roots.forEach((r) => setNodeSel(r, true)); render(); };
+  $('#lk-none', modal).onclick = () => { roots.forEach((r) => setNodeSel(r, false)); render(); };
 
   const resolveNow = async () => {
     const my = ++seq;
     const value = text.value.trim();
-    if (!value) {
-      results = [];
-      renderResults();
-      return;
-    }
+    roots = [];
+    failed = [];
+    if (!value) return render();
     go.disabled = true;
-    res.innerHTML = '<div class="res-item"><div class="spinner" style="width:18px;height:18px"></div><div class="meta">Đang kiểm tra link…</div><span></span></div>';
+    bad.innerHTML = '<div class="res-item"><div class="spinner" style="width:18px;height:18px"></div><div class="meta">Đang kiểm tra link…</div><span></span></div>';
+    let out;
     try {
-      const out = await api.links.resolve(value);
-      if (my !== seq) return;
-      results = out.length ? out : [{ ok: false, input: value.slice(0, 80), error: 'Không nhận ra link Google Drive nào.' }];
+      out = await api.links.resolve(value);
     } catch (e) {
-      if (my !== seq) return;
-      results = [{ ok: false, input: value.slice(0, 80), error: e.message }];
+      out = [{ ok: false, input: value.slice(0, 80), error: e.message }];
     }
-    renderResults();
+    if (my !== seq) return;
+    if (!out.length) out = [{ ok: false, input: value.slice(0, 80), error: 'Không nhận ra link Google Drive nào.' }];
+    roots = out.filter((r) => r.ok).map((r) => mkNode(r.item));
+    failed = out.filter((r) => !r.ok);
+    render();
+    for (const r of roots) if (r.item.isFolder) { r.open = true; load(r); } // show what is inside straight away
   };
   const resolveSoon = debounce(resolveNow, 450);
-
   text.addEventListener('input', resolveSoon);
   text.addEventListener('keydown', (e) => {
     if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !go.disabled) go.click();
@@ -634,31 +759,22 @@ function openLinkModal(prefill = '') {
     const p = await api.pickFolder(dest.value || undefined);
     if (p) dest.value = p;
   };
-  const here = $('#lk-here', modal);
-  if (here) here.onclick = () => (dest.value = localState.path);
 
   go.onclick = async () => {
-    const items = results.filter((r) => r.ok).map((r) => r.item);
+    const items = [];
+    roots.forEach((r) => collectSelection(r, items));
     const target = dest.value.trim();
-    if (!target) {
-      toast('Chọn thư mục lưu trước đã.', 'error');
-      return;
-    }
+    if (!target) return toast('Chọn thư mục lưu trước đã.', 'error');
+    if (!items.length) return;
     try {
       const n = await api.transfer.download(items, target);
       S.settings = await api.settings.set({ defaultDownloadDir: target });
       renderDest();
       close();
       toast(`Đã thêm ${n} mục vào hàng đợi. Lưu vào ${target}`, 'ok');
-      expandQueue();
     } catch (e) {
       toast(e.message, 'error');
     }
-  };
-  browse.onclick = () => {
-    const it = results.find((r) => r.ok).item;
-    close();
-    goDrive([{ id: it.id, name: it.name, driveId: it.driveId || null, resourceKey: it.resourceKey || null, icon: 'link' }]);
   };
 
   text.value = prefill;
@@ -737,23 +853,19 @@ function openSettings() {
     <div class="modal-head"><span class="pane-icon" data-icon="sliders"></span><div><h3>Cài đặt</h3><p>Lưu trên máy này. Token đăng nhập được mã hoá bởi hệ điều hành.</p></div></div>
     <div class="modal-body">
       <div class="section-title">Kết nối Google</div>
-      <div class="help">
-        DriveDock dùng OAuth Client của chính anh (miễn phí), nên không chia sẻ hạn mức với ai. Làm một lần:
-        <ol>
-          <li>Mở <a data-url="https://console.cloud.google.com/projectcreate">Google Cloud Console</a>, tạo một project.</li>
-          <li>Bật <a data-url="https://console.cloud.google.com/apis/library/drive.googleapis.com">Google Drive API</a>.</li>
-          <li>Vào <a data-url="https://console.cloud.google.com/auth/overview">Google Auth Platform</a>: chọn <i>External</i>, thêm email của anh vào <i>Test users</i> (hoặc bấm <i>Publish app</i> để token không hết hạn sau 7 ngày).</li>
-          <li>Vào <a data-url="https://console.cloud.google.com/auth/clients">Clients</a> → <i>Create client</i> → loại <b>Desktop app</b> → tải file JSON.</li>
-          <li>Bấm <b>Nhập từ credentials.json</b> bên dưới, rồi Lưu và bấm Kết nối Google Drive.</li>
-        </ol>
-      </div>
-      <div class="grid2">
-        <label class="field"><span>Client ID</span><input class="input" id="st-cid" spellcheck="false" placeholder="xxxx.apps.googleusercontent.com" /></label>
-        <label class="field"><span>Client secret</span><input class="input" id="st-csec" type="password" spellcheck="false" placeholder="GOCSPX-…" /></label>
-      </div>
-      <div class="inline"><button class="btn" id="st-import"><span data-icon="upload"></span>Nhập từ credentials.json</button></div>
+      ${S.auth.builtin
+        ? '<div class="help">Ứng dụng đã được cấu hình sẵn. Anh chỉ cần bấm <b>Kết nối Google</b> ở góc trên bên phải.</div>'
+        : `<div class="help">Chỉ cần khi muốn duyệt Drive, tải lên hoặc đồng bộ. Tải link công khai thì không cần.
+             <button class="btn small" id="st-setup" style="margin-left:8px">Hướng dẫn thiết lập (3 phút)</button></div>
+           <details><summary>Nhập tay Client ID / Secret (nâng cao)</summary>
+             <div class="grid2" style="margin-top:12px">
+               <label class="field"><span>Client ID</span><input class="input" id="st-cid" spellcheck="false" placeholder="xxxx.apps.googleusercontent.com" /></label>
+               <label class="field"><span>Client secret</span><input class="input" id="st-csec" type="password" spellcheck="false" placeholder="GOCSPX-…" /></label>
+             </div>
+             <div class="inline" style="margin-top:10px"><button class="btn" id="st-import"><span data-icon="upload"></span>Nhập từ credentials.json</button></div>
+           </details>`}
       <label class="field"><span>API key (tuỳ chọn)</span><input class="input" id="st-key" spellcheck="false" placeholder="AIza…" />
-        <small>Cho phép tải cả thư mục công khai mà không cần đăng nhập.</small></label>
+        <small>Cho phép liệt kê thư mục công khai bằng API chính thức của Google.</small></label>
 
       <div class="section-title">Truyền file</div>
       <div class="grid2">
@@ -790,20 +902,23 @@ function openSettings() {
       </div>
       <small style="color:var(--muted);margin-top:-8px">Ngoài khung giờ, file đang chạy được tạm dừng (giữ nguyên tiến độ) và không bắt đầu file mới. Có thể qua nửa đêm, ví dụ 23:00 đến 06:00.</small>
       <div class="section-title">Tải bằng link</div>
-      <label class="check"><input type="checkbox" id="st-go" ${s.pasteAndGo ? 'checked' : ''} /> Dán link là tải ngay (tắt đi nếu muốn xem trước tên và dung lượng trước khi tải)</label>
+      <label class="check"><input type="checkbox" id="st-go" ${s.autoDownloadOnPaste ? 'checked' : ''} /> Dán link là tải ngay, không hỏi (không khuyên dùng: mặc định app hiện danh sách để anh chọn file trước khi tải)</label>
       <label class="check"><input type="checkbox" id="st-clip" ${s.clipboardWatch ? 'checked' : ''} /> Tự bắt link Google Drive anh copy ở bất cứ đâu (Bắt clipboard)</label>
       <div class="section-title">Chạy nền và thông báo</div>
       <label class="check"><input type="checkbox" id="st-notify" ${s.notifications ? 'checked' : ''} /> Hiện thông báo của hệ điều hành khi tải xong một đợt hoặc khi lịch bị lỗi (chỉ khi cửa sổ không đang được xem)</label>
       <label class="check"><input type="checkbox" id="st-tray" ${s.closeToTray ? 'checked' : ''} /> Bấm nút đóng cửa sổ thì thu vào khay hệ thống, không thoát (để lịch tự động vẫn chạy)</label>
       <label class="check"><input type="checkbox" id="st-boot" ${s.startWithSystem ? 'checked' : ''} /> Tự mở DriveDock (chạy ẩn) khi đăng nhập máy tính</label>
       <label class="check"><input type="checkbox" id="st-md5" ${s.verifyMd5 ? 'checked' : ''} /> Kiểm tra MD5 sau khi tải xuống (phát hiện file hỏng)</label>
-      <label class="check"><input type="checkbox" id="st-auto" ${s.autoResume ? 'checked' : ''} /> Tự tiếp tục hàng đợi khi mở app</label>
+      <label class="check"><input type="checkbox" id="st-auto" ${s.resumeOnStart ? 'checked' : ''} /> Tự tiếp tục các file đang tải dở khi mở app</label>
     </div>
     <div class="modal-foot"><small style="color:var(--muted)">DriveDock ${esc(S.info.version)}</small><button class="btn small" id="st-diag" title="Sao chép báo cáo (không chứa mật khẩu hay token) để gửi khi cần hỗ trợ">Sao chép thông tin chẩn đoán</button><div class="spacer"></div><button class="btn" data-close>Huỷ</button><button class="btn primary" id="st-save">Lưu</button></div>
   `);
 
-  $('#st-cid', modal).value = s.clientId || '';
-  $('#st-csec', modal).value = s.clientSecret || '';
+  if ($('#st-cid', modal)) {
+    $('#st-cid', modal).value = s.clientId || '';
+    $('#st-csec', modal).value = s.clientSecret || '';
+  }
+  if ($('#st-setup', modal)) $('#st-setup', modal).onclick = () => { close(); openGoogleSetup(); };
   $('#st-key', modal).value = s.apiKey || '';
   $('#st-dir', modal).value = s.defaultDownloadDir || '';
   $('#st-dl', modal).value = s.downloadLimitKBps || '';
@@ -820,7 +935,7 @@ function openSettings() {
       toast(e.message, 'error');
     }
   };
-  $('#st-import', modal).onclick = async () => {
+  if ($('#st-import', modal)) $('#st-import', modal).onclick = async () => {
     try {
       const out = await api.settings.importCredentials();
       if (!out) return;
@@ -839,15 +954,14 @@ function openSettings() {
   $('#st-save', modal).onclick = async () => {
     try {
       S.settings = await api.settings.set({
-        clientId: $('#st-cid', modal).value.trim(),
-        clientSecret: $('#st-csec', modal).value.trim(),
+        ...($('#st-cid', modal) ? { clientId: $('#st-cid', modal).value.trim(), clientSecret: $('#st-csec', modal).value.trim() } : {}),
         apiKey: $('#st-key', modal).value.trim(),
         concurrency: Number($('#st-conc', modal).value),
         uploadChunkMB: Number($('#st-chunk', modal).value),
         connectionsPerFile: Number($('#st-conn', modal).value),
         downloadLimitKBps: Number($('#st-dl', modal).value) || 0,
         uploadLimitKBps: Number($('#st-ul', modal).value) || 0,
-        pasteAndGo: $('#st-go', modal).checked,
+        autoDownloadOnPaste: $('#st-go', modal).checked,
         clipboardWatch: $('#st-clip', modal).checked,
         notifications: $('#st-notify', modal).checked,
         closeToTray: $('#st-tray', modal).checked,
@@ -859,7 +973,7 @@ function openSettings() {
         exportFormat: $('#st-export', modal).value,
         defaultDownloadDir: $('#st-dir', modal).value.trim(),
         verifyMd5: $('#st-md5', modal).checked,
-        autoResume: $('#st-auto', modal).checked,
+        resumeOnStart: $('#st-auto', modal).checked,
       });
       $('#tg-clip').checked = S.settings.clipboardWatch;
       renderDest();
@@ -876,12 +990,67 @@ function openSettings() {
 
 // ======================================================================= account
 
+// One-time Google setup. Skipped entirely when the app was built with its own OAuth client (src/main/oauth-client.js).
+async function openGoogleSetup() {
+  const { modal, close } = openModal(`
+    <div class="modal-head"><span class="pane-icon" data-icon="cloud"></span>
+      <div><h3>Kết nối Google Drive (làm một lần)</h3>
+      <p>Google bắt mỗi ứng dụng có một "khoá truy cập". Anh tạo một lần khoảng 3 phút; sau đó chỉ cần bấm Kết nối, trình duyệt (Chrome, Firefox, Edge…) tự mở trang xin phép của Google.</p></div></div>
+    <div class="modal-body">
+      <ol class="steps">
+        <li>Mở <a data-url="https://console.cloud.google.com/projectcreate">Google Cloud</a>, đăng nhập và tạo một project (tên gì cũng được).</li>
+        <li>Bật <a data-url="https://console.cloud.google.com/apis/library/drive.googleapis.com">Google Drive API</a> cho project đó.</li>
+        <li>Vào <a data-url="https://console.cloud.google.com/auth/overview">Google Auth Platform</a>, chọn <i>External</i>, rồi thêm email của anh vào <i>Test users</i>.</li>
+        <li>Vào <a data-url="https://console.cloud.google.com/auth/clients">Clients</a>, bấm <i>Create client</i>, loại <b>Desktop app</b>, rồi <b>Download JSON</b>. File tự nằm trong thư mục Tải xuống.</li>
+        <li>Quay lại đây: app tự tìm file đó (bên dưới).</li>
+      </ol>
+      <div class="help" id="gs-found">Đang tìm file trong thư mục Tải xuống…</div>
+    </div>
+    <div class="modal-foot"><div class="spacer"></div>
+      <button class="btn" id="gs-rescan">Tìm lại</button>
+      <button class="btn" id="gs-pick">Chọn file khác…</button>
+      <button class="btn" data-close>Đóng</button></div>`);
+  for (const a of $$('a[data-url]', modal)) a.onclick = () => api.openExternal(a.dataset.url);
+  const found = $('#gs-found', modal);
+
+  const useFile = async (file) => {
+    try {
+      S.settings = await api.settings.importCredentialsFrom(file);
+      S.auth = await api.auth.status();
+      close();
+      connect();
+    } catch (e) {
+      toast(e.message, 'error');
+    }
+  };
+  const scan = async () => {
+    found.textContent = 'Đang tìm file trong thư mục Tải xuống…';
+    const files = await api.settings.findCredentials().catch(() => []);
+    if (!files.length) {
+      found.innerHTML = 'Chưa thấy file <b>client_secret…json</b> trong thư mục Tải xuống. Làm xong bước 4 rồi bấm <b>Tìm lại</b>, hoặc <b>Chọn file khác…</b>.';
+      return;
+    }
+    found.innerHTML = `Tìm thấy <b>${esc(files[0].name)}</b>. <button class="btn small accent" id="gs-use">Dùng file này và kết nối</button>`;
+    $('#gs-use', modal).onclick = () => useFile(files[0].path);
+  };
+  $('#gs-rescan', modal).onclick = scan;
+  $('#gs-pick', modal).onclick = async () => {
+    try {
+      const out = await api.settings.importCredentials();
+      if (!out) return;
+      S.settings = out;
+      S.auth = await api.auth.status();
+      close();
+      connect();
+    } catch (e) {
+      toast(e.message, 'error');
+    }
+  };
+  scan();
+}
+
 async function connect(btn) {
-  if (!S.auth.configured) {
-    toast('Cần nhập OAuth Client ID trước (chỉ làm một lần).');
-    openSettings();
-    return;
-  }
+  if (!S.auth.configured) return openGoogleSetup();
   const old = btn ? btn.innerHTML : null;
   if (btn) {
     btn.disabled = true;
@@ -988,7 +1157,7 @@ function showTab(tab) {
 async function handleLinkText(text, { preview = false } = {}) {
   text = String(text || '').trim();
   if (!text) return;
-  if (preview || !S.settings.pasteAndGo) return openLinkModal(text);
+  if (preview || !S.settings.autoDownloadOnPaste) return openLinkModal(text);
   const bar = $('#linkbar');
   bar.classList.add('busy');
   try {
@@ -1068,6 +1237,7 @@ function bindTopbar() {
     S.settings = await api.settings.set({ clipboardWatch: clip.checked });
     if (clip.checked) toast('Đã bật: link Google Drive nào anh copy ở bất cứ đâu sẽ tự vào hàng đợi.', 'ok', 5000);
   };
+  api.links.onPreview((text) => openLinkModal(text));
   api.links.onCaptured((r) => {
     if (r.added) toast(`Đã bắt ${r.added} mục từ clipboard → ${r.destDir}`, 'ok', 5000);
     else if (r.failed.length) toast(r.failed[0].error, 'error', 7000);
