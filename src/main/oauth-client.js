@@ -1,17 +1,45 @@
 'use strict';
 
-// Optional built-in Google OAuth client ("Desktop app" type), filled in once by whoever builds DriveDock.
+// The app's own Google OAuth client ("Desktop app" type). With one present, users only click
+// "Connect" and approve in their browser; nobody has to touch Google Cloud.
 //
-// With these set, every user just clicks "Kết nối Google" and Google's consent page opens in their own
-// browser (Chrome, Firefox, Edge...). Nobody has to create a Google Cloud project or paste keys.
-//
-// Create the client once at https://console.cloud.google.com/auth/clients (Create client -> Desktop app).
-// A Desktop-app client secret is not confidential (Google's docs say so), so it is fine to ship it.
-//
-// Note: while the Google Auth Platform app is in "Testing", only the test users you list can sign in and
-// tokens expire after 7 days. "In production" lifts both; Google shows an "unverified app" screen until
-// the app passes verification (needed when many outside users will use it).
-module.exports = {
-  clientId: '',
-  clientSecret: '',
-};
+// The publisher creates it once in Google Cloud and puts the downloaded JSON file in ONE of:
+//   1. src/main/oauth-client.json  (built into the exe; the file is git-ignored)
+//   2. next to DriveDock.exe, named oauth-client.json or client_secret*.json (no rebuild needed)
+// For installed apps Google does not treat the client secret as confidential.
+
+const fs = require('fs');
+const path = require('path');
+
+function fromFile(file) {
+  try {
+    const json = JSON.parse(fs.readFileSync(file, 'utf8'));
+    const c = json.installed || json.web || json;
+    if (c && c.client_id) return { clientId: String(c.client_id), clientSecret: String(c.client_secret || '') };
+  } catch {}
+  return null;
+}
+
+function candidates() {
+  const out = [path.join(__dirname, 'oauth-client.json')];
+  const exeDirs = [process.env.PORTABLE_EXECUTABLE_DIR, process.env.PORTABLE_EXECUTABLE_FILE && path.dirname(process.env.PORTABLE_EXECUTABLE_FILE), path.dirname(process.execPath)];
+  for (const dir of [...new Set(exeDirs.filter(Boolean))]) {
+    out.push(path.join(dir, 'oauth-client.json'));
+    try {
+      for (const name of fs.readdirSync(dir)) if (/^client_secret.*\.json$/i.test(name)) out.push(path.join(dir, name));
+    } catch {}
+  }
+  return out;
+}
+
+function load() {
+  for (const file of candidates()) {
+    const c = fromFile(file);
+    if (c) return c;
+  }
+  return { clientId: '', clientSecret: '' };
+}
+
+module.exports = load();
+module.exports.load = load;
+module.exports.fromFile = fromFile;

@@ -284,10 +284,17 @@ class TransferQueue extends EventEmitter {
     this._schedule();
   }
 
+  // Drops tasks from the list whatever their state. Running ones are stopped first and their partial
+  // files cleaned up (the run's finally block does that once the runner returns).
   remove(ids) {
     for (const t of this._ids(ids)) {
-      if (t.status === 'running') continue;
-      if (!FINISHED.has(t.status) && this.hooks.onCancel) Promise.resolve(this.hooks.onCancel(t)).catch(() => {});
+      const live = this.live.get(t.id);
+      if (live) {
+        t.status = 'canceled';
+        live.controller.abort(new Error('canceled'));
+      } else if (!FINISHED.has(t.status) && this.hooks.onCancel) {
+        Promise.resolve(this.hooks.onCancel(t)).catch(() => {});
+      }
       this.tasks.delete(t.id);
       this.removed.add(t.id);
     }

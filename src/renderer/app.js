@@ -371,8 +371,8 @@ function qActions(t) {
   const b = (a, ic, title) => `<button data-a="${a}" data-id="${t.id}" title="${title}">${icon(ic, 14)}</button>`;
   switch (t.status) {
     case 'queued':
-    case 'running': return b('pause', 'pause', 'Tạm dừng') + b('cancel', 'x', 'Huỷ');
-    case 'paused': return b('resume', 'play', 'Tiếp tục') + b('cancel', 'x', 'Huỷ');
+    case 'running': return b('pause', 'pause', 'Tạm dừng') + b('remove', 'x', 'Huỷ và xoá khỏi danh sách');
+    case 'paused': return b('resume', 'play', 'Tiếp tục') + b('remove', 'x', 'Huỷ và xoá khỏi danh sách');
     case 'error': return b('retry', 'retry', 'Thử lại') + b('remove', 'trash', 'Xoá khỏi danh sách');
     case 'canceled':
     case 'skipped': return b('retry', 'retry', 'Chạy lại') + b('remove', 'trash', 'Xoá khỏi danh sách');
@@ -530,11 +530,15 @@ function bindQueue() {
   for (const b of $$('.queue-head [data-q]')) {
     b.onclick = async () => {
       const action = b.dataset.q;
-      if (action === 'cancel') {
+      if (action === 'cancel' || action === 'remove') {
         const active = [...Q.tasks.values()].filter((t) => ['queued', 'running', 'paused', 'error'].includes(t.status)).length;
-        if (!active) return;
-        const ok = await confirmDialog({ title: 'Huỷ tất cả', message: `Huỷ ${active} tiến trình chưa xong? File tải dở sẽ bị xoá.`, ok: 'Huỷ tất cả', danger: true });
-        if (!ok) return;
+        if (!active && action === 'cancel') return;
+        if (active) {
+          const ok = action === 'remove'
+            ? await confirmDialog({ title: 'Xoá cả danh sách', message: `Còn ${active} mục chưa xong. Dừng hết và xoá cả danh sách? File tải dở sẽ bị xoá, file đã tải xong vẫn giữ nguyên.`, ok: 'Xoá tất cả', danger: true })
+            : await confirmDialog({ title: 'Huỷ tất cả', message: `Huỷ ${active} tiến trình chưa xong? File tải dở sẽ bị xoá.`, ok: 'Huỷ tất cả', danger: true });
+          if (!ok) return;
+        }
       }
       api.queue.action(action).catch((err) => toast(err.message, 'error'));
     };
@@ -994,22 +998,26 @@ function openSettings() {
 async function openGoogleSetup() {
   const { modal, close } = openModal(`
     <div class="modal-head"><span class="pane-icon" data-icon="cloud"></span>
-      <div><h3>Kết nối Google Drive (làm một lần)</h3>
-      <p>Google bắt mỗi ứng dụng có một "khoá truy cập". Anh tạo một lần khoảng 3 phút; sau đó chỉ cần bấm Kết nối, trình duyệt (Chrome, Firefox, Edge…) tự mở trang xin phép của Google.</p></div></div>
+      <div><h3>Bản này chưa gắn khoá Google</h3>
+      <p><b>Tải link công khai thì không cần kết nối</b>: dán link vào tab Tải xuống từ link là xong.</p></div></div>
     <div class="modal-body">
+      <p class="help">Google chỉ cho ứng dụng mở trang đăng nhập khi ứng dụng có "khoá" riêng. Người phát hành app gắn khoá <b>một lần</b>; từ đó mọi người chỉ bấm <b>Kết nối</b>, trình duyệt (Chrome, Edge, Firefox…) tự mở trang của Google, bấm <b>Cho phép</b> là xong, không phải điền gì.</p>
+      <details class="publisher">
+      <summary>Tôi là người phát hành: gắn khoá (khoảng 5 phút, làm một lần)</summary>
       <ol class="steps">
         <li>Mở <a data-url="https://console.cloud.google.com/projectcreate">Google Cloud</a>, đăng nhập và tạo một project (tên gì cũng được).</li>
         <li>Bật <a data-url="https://console.cloud.google.com/apis/library/drive.googleapis.com">Google Drive API</a> cho project đó.</li>
         <li>Vào <a data-url="https://console.cloud.google.com/auth/overview">Google Auth Platform</a>, chọn <i>External</i>, rồi thêm email của anh vào <i>Test users</i>.</li>
-        <li>Vào <a data-url="https://console.cloud.google.com/auth/clients">Clients</a>, bấm <i>Create client</i>, loại <b>Desktop app</b>, rồi <b>Download JSON</b>. File tự nằm trong thư mục Tải xuống.</li>
-        <li>Quay lại đây: app tự tìm file đó (bên dưới).</li>
+        <li>Vào <a data-url="https://console.cloud.google.com/auth/clients">Clients</a>, bấm <i>Create client</i>, loại <b>Desktop app</b>, rồi <b>Download JSON</b>.</li>
+        <li>Quay lại đây: app tự tìm file đó (bên dưới). Muốn mọi máy dùng luôn, đặt file đó cạnh DriveDock.exe.</li>
       </ol>
       <div class="help" id="gs-found">Đang tìm file trong thư mục Tải xuống…</div>
+      <div class="row-btns"><button class="btn small" id="gs-rescan">Tìm lại</button>
+      <button class="btn small" id="gs-pick">Chọn file khác…</button></div>
+      </details>
     </div>
     <div class="modal-foot"><div class="spacer"></div>
-      <button class="btn" id="gs-rescan">Tìm lại</button>
-      <button class="btn" id="gs-pick">Chọn file khác…</button>
-      <button class="btn" data-close>Đóng</button></div>`);
+      <button class="btn accent" data-close>Đã hiểu</button></div>`);
   for (const a of $$('a[data-url]', modal)) a.onclick = () => api.openExternal(a.dataset.url);
   const found = $('#gs-found', modal);
 
@@ -1030,6 +1038,7 @@ async function openGoogleSetup() {
       found.innerHTML = 'Chưa thấy file <b>client_secret…json</b> trong thư mục Tải xuống. Làm xong bước 4 rồi bấm <b>Tìm lại</b>, hoặc <b>Chọn file khác…</b>.';
       return;
     }
+    $('details.publisher', modal).open = true;
     found.innerHTML = `Tìm thấy <b>${esc(files[0].name)}</b>. <button class="btn small accent" id="gs-use">Dùng file này và kết nối</button>`;
     $('#gs-use', modal).onclick = () => useFile(files[0].path);
   };

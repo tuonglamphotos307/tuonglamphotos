@@ -156,3 +156,18 @@ test('with resume-on-start, unfinished tasks come back queued instead of paused'
   const again = new TransferQueue({ file, runners: { download: runner }, getAutoResume: () => true });
   assert.deepEqual([...again.tasks.values()].map((t) => t.status).sort(), ['queued', 'queued']);
 });
+
+test('remove drops any task, including a running or stuck one, and cleans up its partial file', async () => {
+  const { runner, gates } = controllable();
+  const canceled = [];
+  const q = new TransferQueue({ runners: { download: runner }, hooks: { onCancel: (t) => canceled.push(t.name) }, getConcurrency: () => 1 });
+  const [a, b] = q.add([{ type: 'download', name: 'a' }, { type: 'download', name: 'b' }]);
+  await until(() => gates.has('a'));
+  q.pause([b.id]);
+  q.remove('all');
+  await until(() => canceled.includes('a') && canceled.includes('b') && !q.live.size);
+  assert.equal(q.tasks.size, 0);
+  assert.deepEqual(q.snapshot().tasks, []);
+  await wait(50);
+  assert.equal(gates.size, 1, 'nothing new starts after the list is cleared');
+});

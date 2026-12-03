@@ -2,3 +2,5 @@ node_modules/
 dist/
 *.log
 .DS_Store
+src/main/oauth-client.json
+client_secret*.json
