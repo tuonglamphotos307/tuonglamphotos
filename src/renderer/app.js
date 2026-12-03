@@ -959,6 +959,7 @@ function openSettings() {
     try {
       S.settings = await api.settings.set({
         ...($('#st-cid', modal) ? { clientId: $('#st-cid', modal).value.trim(), clientSecret: $('#st-csec', modal).value.trim() } : {}),
+        ...($('#st-cid', modal) && $('#st-cid', modal).value.trim() !== (S.settings.clientId || '') ? { clientKind: 'manual' } : {}),
         apiKey: $('#st-key', modal).value.trim(),
         concurrency: Number($('#st-conc', modal).value),
         uploadChunkMB: Number($('#st-chunk', modal).value),
@@ -1035,7 +1036,7 @@ async function openGoogleSetup() {
     found.textContent = 'Đang tìm file trong thư mục Tải xuống…';
     const files = await api.settings.findCredentials().catch(() => []);
     if (!files.length) {
-      found.innerHTML = 'Chưa thấy file <b>client_secret…json</b> trong thư mục Tải xuống. Làm xong bước 4 rồi bấm <b>Tìm lại</b>, hoặc <b>Chọn file khác…</b>.';
+      found.innerHTML = 'Chưa thấy file <b>client_secret…json</b> loại <b>Desktop app</b> trong thư mục Tải xuống (file loại Web application không dùng được). Làm xong bước 4 rồi bấm <b>Tìm lại</b>, hoặc <b>Chọn file khác…</b>.';
       return;
     }
     $('details.publisher', modal).open = true;

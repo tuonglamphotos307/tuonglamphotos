@@ -11,13 +11,35 @@
 const fs = require('fs');
 const path = require('path');
 
+// Only "Desktop app" clients ({ installed: ... }) may use the loopback sign-in a desktop app needs.
+// A "Web application" client makes Google answer "Error 400: invalid_request".
+function kindOf(json) {
+  if (json && json.installed && json.installed.client_id) return 'desktop';
+  if (json && json.web && json.web.client_id) return 'web';
+  return null;
+}
+
+function parse(text) {
+  let json;
+  try {
+    json = JSON.parse(text);
+  } catch {
+    throw new Error('File không phải JSON hợp lệ.');
+  }
+  const kind = kindOf(json);
+  if (kind === 'web') {
+    throw new Error('Đây là khoá loại "Web application", Google không cho app máy tính dùng (báo lỗi 400 invalid_request). Hãy tạo client mới loại "Desktop app" rồi tải file JSON của nó.');
+  }
+  if (kind !== 'desktop') throw new Error('File không phải khoá OAuth của Google. Hãy tải file JSON của client loại "Desktop app".');
+  return { clientId: String(json.installed.client_id), clientSecret: String(json.installed.client_secret || '') };
+}
+
 function fromFile(file) {
   try {
-    const json = JSON.parse(fs.readFileSync(file, 'utf8'));
-    const c = json.installed || json.web || json;
-    if (c && c.client_id) return { clientId: String(c.client_id), clientSecret: String(c.client_secret || '') };
-  } catch {}
-  return null;
+    return parse(fs.readFileSync(file, 'utf8'));
+  } catch {
+    return null;
+  }
 }
 
 function candidates() {
@@ -43,3 +65,5 @@ function load() {
 module.exports = load();
 module.exports.load = load;
 module.exports.fromFile = fromFile;
+module.exports.parse = parse;
+module.exports.kindOf = kindOf;

@@ -6,6 +6,7 @@ const path = require('path');
 
 const { Settings } = require('./settings');
 const { Auth } = require('./auth');
+const oauthClient = require('./oauth-client');
 const { DriveClient, FOLDER_MIME } = require('./drive');
 const { TransferQueue } = require('./queue');
 const { createRunners, downloadSpec, uploadSpec } = require('./transfers');
@@ -432,8 +433,7 @@ function registerIpc() {
       .map((n) => ({ name: n, path: path.join(dir, n), mtime: fs.statSync(path.join(dir, n)).mtimeMs }))
       .filter((f) => {
         try {
-          const j = JSON.parse(fs.readFileSync(f.path, 'utf8'));
-          return Boolean((j.installed || j.web || j).client_id);
+          return oauthClient.kindOf(JSON.parse(fs.readFileSync(f.path, 'utf8'))) === 'desktop';
         } catch {
           return false;
         }
@@ -442,10 +442,8 @@ function registerIpc() {
       .map(({ name, path: p }) => ({ name, path: p }));
   });
   handle('settings:importCredentialsFrom', (file) => {
-    const json = JSON.parse(fs.readFileSync(file, 'utf8'));
-    const c = json.installed || json.web || json;
-    if (!c.client_id) throw new Error('File không chứa client_id. Hãy tải file JSON của OAuth client loại "Desktop app".');
-    return settings.set({ clientId: c.client_id, clientSecret: c.client_secret || '' });
+    const c = oauthClient.parse(fs.readFileSync(file, 'utf8'));
+    return settings.set({ clientId: c.clientId, clientSecret: c.clientSecret, clientKind: 'desktop' });
   });
   handle('settings:importCredentials', async () => {
     const r = await dialog.showOpenDialog(win, {
@@ -454,10 +452,8 @@ function registerIpc() {
       properties: ['openFile'],
     });
     if (r.canceled || !r.filePaths[0]) return null;
-    const json = JSON.parse(fs.readFileSync(r.filePaths[0], 'utf8'));
-    const c = json.installed || json.web || json;
-    if (!c.client_id) throw new Error('File không chứa client_id. Hãy tải file JSON của OAuth client loại "Desktop app".');
-    return settings.set({ clientId: c.client_id, clientSecret: c.client_secret || '' });
+    const c = oauthClient.parse(fs.readFileSync(r.filePaths[0], 'utf8'));
+    return settings.set({ clientId: c.clientId, clientSecret: c.clientSecret, clientKind: 'desktop' });
   });
 
   handle('auth:status', () => auth.status());

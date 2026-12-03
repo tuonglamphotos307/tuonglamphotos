@@ -57,8 +57,16 @@ class Auth {
   }
 
   // The user's own client (Settings) wins; otherwise the one built into the app, if any.
+  _ownClientId() {
+    // Clients imported before the Desktop-app check could be "Web application" ones, which Google
+    // rejects with "Error 400: invalid_request". Only trust ones we know are usable.
+    const kind = this.settings.get('clientKind');
+    if (kind !== 'desktop' && kind !== 'manual') return '';
+    return (this.settings.get('clientId') || '').trim();
+  }
+
   _client() {
-    const own = (this.settings.get('clientId') || '').trim();
+    const own = this._ownClientId();
     const clientId = own || BUILTIN.clientId.trim();
     const clientSecret = own ? (this.settings.get('clientSecret') || '').trim() : BUILTIN.clientSecret.trim();
     if (!clientId) {
@@ -77,7 +85,7 @@ class Auth {
     return {
       loggedIn: this.isLoggedIn(),
       user: this.user,
-      configured: Boolean((this.settings.get('clientId') || '').trim() || BUILTIN.clientId.trim()),
+      configured: Boolean(this._ownClientId() || BUILTIN.clientId.trim()),
       builtin: Boolean(BUILTIN.clientId.trim()),
     };
   }

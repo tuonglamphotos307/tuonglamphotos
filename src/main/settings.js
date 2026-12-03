@@ -6,6 +6,7 @@ const path = require('path');
 const DEFAULTS = {
   clientId: '',
   clientSecret: '',
+  clientKind: '', // 'desktop' (imported Desktop-app JSON) or 'manual' (typed in); older saves had none
   apiKey: '',
   concurrency: 3,
   connectionsPerFile: 4,
