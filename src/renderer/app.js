@@ -544,6 +544,64 @@ function bindQueue() {
     };
   }
   api.queue.onUpdate(qApply);
+  initQueueColumns();
+}
+
+// Column widths of the queue: drag the edge of a column title (double-click resets). Remembered per computer.
+const Q_COL_DEFAULT = { src: 320, st: 220, size: 90, bar: 160, speed: 90, eta: 84 };
+function initQueueColumns() {
+  const head = $('.q-cols');
+  const body = $('#q-body');
+  const section = head.parentElement;
+  const w = { ...Q_COL_DEFAULT };
+  try {
+    Object.assign(w, JSON.parse(localStorage.getItem('qCols') || '{}'));
+  } catch {}
+  const apply = () => {
+    // The name column also takes any spare width; the others keep exactly what the user set.
+    section.style.setProperty('--q-cols', `30px minmax(${w.src}px, 1fr) ${w.st}px ${w.size}px ${w.bar}px ${w.speed}px ${w.eta}px 62px`);
+  };
+  const save = () => {
+    try {
+      localStorage.setItem('qCols', JSON.stringify(w));
+    } catch {}
+  };
+  for (const cell of $$('[data-col]', head)) {
+    const key = cell.dataset.col;
+    const grip = document.createElement('i');
+    grip.className = 'q-resize';
+    grip.title = 'Kéo để đổi độ rộng cột (bấm đúp để về mặc định)';
+    cell.appendChild(grip);
+    grip.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      const x0 = e.clientX;
+      const start = key === 'src' ? cell.getBoundingClientRect().width : w[key];
+      grip.setPointerCapture(e.pointerId);
+      grip.classList.add('drag');
+      document.body.classList.add('col-dragging');
+      grip.onpointermove = (ev) => {
+        w[key] = Math.max(key === 'src' ? 120 : 50, Math.min(1600, Math.round(start + ev.clientX - x0)));
+        apply();
+      };
+      grip.onpointerup = () => {
+        grip.onpointermove = null;
+        grip.onpointerup = null;
+        grip.classList.remove('drag');
+        document.body.classList.remove('col-dragging');
+        save();
+      };
+    });
+    grip.addEventListener('dblclick', () => {
+      w[key] = Q_COL_DEFAULT[key];
+      apply();
+      save();
+    });
+  }
+  // Wide columns scroll sideways: keep the titles over their columns.
+  body.addEventListener('scroll', () => {
+    head.scrollLeft = body.scrollLeft;
+  });
+  apply();
 }
 
 // The queue is always visible in both tabs, so there is nothing to reveal. Kept so callers stay simple.

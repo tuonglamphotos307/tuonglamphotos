@@ -129,3 +129,12 @@ test('search escapes quotes and backslashes, spans all drives and stops at the l
   assert.equal(u.searchParams.get('includeItemsFromAllDrives'), 'true');
   assert.deepEqual(await drive.search('   '), []);
 });
+
+test('public download: only Google\'s real quota page counts as "limited"; other pages are retried', async (t) => {
+  let page = '<html><title>Google Drive - Virus scan warning</title><script>var quota=1</script></html>';
+  withFetch(t, () => new Response(page, { headers: { 'content-type': 'text/html' } }));
+  const { drive } = client({ loggedIn: false });
+  await assert.rejects(drive.publicMedia('abc'), (e) => e.retryable && !e.cooldown && /trang lạ/.test(e.message));
+  page = '<html><title>Google Drive - Quota exceeded</title><p>Too many users have viewed or downloaded this file recently.</p></html>';
+  await assert.rejects(drive.publicMedia('abc'), (e) => e.cooldown === true);
+});

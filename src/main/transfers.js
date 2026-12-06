@@ -17,7 +17,8 @@ const PROGRESS_INTERVAL_MS = 200;
 // Files at least this big are fetched over several connections (Settings → connectionsPerFile).
 const SEGMENTED_MIN_SIZE = 16 * 1024 * 1024;
 // How long every public download waits after Google answers "quota exceeded".
-const PUBLIC_HOLD_MS = 5 * 60 * 1000;
+const PUBLIC_HOLD_MS = 2 * 60 * 1000;
+const QUOTA_NOTE = 'Google tạm giới hạn tải ẩn danh (kết nối Google để tải ngay)';
 
 const MIME_BY_EXT = {
   '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png', '.gif': 'image/gif', '.webp': 'image/webp',
@@ -168,6 +169,18 @@ function createRunners({ drive, settings }) {
   }
 
   async function download(task, ctx) {
+    // Signed in: fetch public links through the Drive API with the user's account, like Air Explorer
+    // does. Its limits are far higher than anonymous downloads. Tasks queued before signing in switch too.
+    if (task.public && !task.publicKind && drive.canUseApi && !task.apiRefused) {
+      try {
+        await resolveMeta(task, ctx);
+        ctx.update({ public: false, note: null });
+      } catch (e) {
+        if (ctx.signal.aborted) throw e;
+        if (e.status === 403 || e.status === 404) ctx.update({ apiRefused: true });
+        else throw markRetryable(e, ctx.signal);
+      }
+    }
     if (task.public) return downloadPublic(task, ctx);
     await resolveMeta(task, ctx);
     if (task.isFolder) return scanDriveFolder(task, ctx);
@@ -301,7 +314,7 @@ function createRunners({ drive, settings }) {
   async function downloadPublic(task, ctx) {
     if (task.isFolder) return scanPublicFolder(task, ctx);
     if (Date.now() < publicHoldUntil) {
-      throw new DriveError('Google tạm giới hạn lượt tải', { reason: 'downloadQuotaExceeded', cooldown: true, waitMs: publicHoldUntil - Date.now() });
+      throw new DriveError(QUOTA_NOTE, { reason: 'downloadQuotaExceeded', cooldown: true, waitMs: publicHoldUntil - Date.now() });
     }
     try {
       return await downloadPublicFile(task, ctx);

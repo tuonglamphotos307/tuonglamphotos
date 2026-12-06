@@ -195,3 +195,15 @@ test('download honours the speed limit', { timeout: 20000 }, async () => {
   assert.ok(took >= 1100, `took only ${took} ms`);
   assert.ok(fs.readFileSync(task.finalPath).equals(CONTENT));
 });
+
+test('signed in: a public link is fetched through the Drive API, not the anonymous endpoint', async () => {
+  const drive = fakeDrive();
+  drive.canUseApi = true;
+  drive.publicMedia = async () => assert.fail('the anonymous endpoint must not be used');
+  const dir = tmp();
+  const { runners } = createRunners({ drive, settings: settings() });
+  const task = { type: 'download', public: true, fileId: 'f1', name: 'f1', destDir: dir };
+  await runners.download(task, ctxFor(task));
+  assert.equal(task.public, false);
+  assert.ok(fs.readFileSync(path.join(dir, 'photo_1.jpg')).equals(CONTENT));
+});

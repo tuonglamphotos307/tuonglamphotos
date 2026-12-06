@@ -188,7 +188,7 @@ test('when Google rate limits, the task waits and retries later instead of faili
   const t = q.tasks.get(a.id);
   assert.equal(t.status, 'queued');
   assert.match(t.note, /tự tải tiếp lúc \d\d:\d\d/);
-  assert.ok(t.notBefore - Date.now() > 4 * 60_000, 'waits minutes, not seconds');
+  assert.ok(t.notBefore - Date.now() > 60_000, 'waits minutes, not seconds');
   t.notBefore = 0; // skip the wait
   q._schedule();
   await until(() => q.tasks.get(a.id).status === 'done');

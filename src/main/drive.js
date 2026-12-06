@@ -86,6 +86,12 @@ function parsePublicFolder(html) {
   return { name, entries };
 }
 
+// Google's "quota exceeded" page for a public file (English or Vietnamese UI). Matching just the word
+// "quota" also hit ordinary pages, whose scripts contain it.
+function isQuotaPage(html) {
+  return /too many users have viewed or downloaded|download quota for this file has been exceeded|quota exceeded|Đã vượt quá hạn mức|quá nhiều người dùng đã xem hoặc tải/i.test(html);
+}
+
 class DriveError extends Error {
   // cooldown: Google is rate limiting; the queue waits (waitMs or a growing delay) and tries again.
   constructor(message, { status = 0, reason = '', retryable = false, cooldown = false, waitMs = 0 } = {}) {
@@ -408,10 +414,15 @@ class DriveClient {
       const html = await res.text();
       const form = /<form[^>]+id="download-form"[^>]+action="([^"]+)"[^>]*>([\s\S]*?)<\/form>/i.exec(html);
       if (!form) {
-        if (/quota|too many users/i.test(html)) {
-          throw new DriveError('Google tạm giới hạn lượt tải', { reason: 'downloadQuotaExceeded', cooldown: true });
+        if (isQuotaPage(html)) {
+          throw new DriveError('Google tạm giới hạn tải ẩn danh (kết nối Google để tải ngay)', { reason: 'downloadQuotaExceeded', cooldown: true });
         }
-        throw new DriveError('File không được chia sẻ công khai. Hãy kết nối Google Drive để tải.', { status: 403 });
+        if (/accounts\.google\.com/i.test(res.url || '') || /accounts\.google\.com\/(ServiceLogin|v3\/signin)|\bSign in\b|Request access|Đăng nhập|Yêu cầu quyền truy cập/i.test(html)) {
+          throw new DriveError('File không được chia sẻ công khai. Hãy kết nối Google Drive để tải.', { status: 403 });
+        }
+        // Anything else is unexpected: say what Google sent instead of guessing.
+        const title = (/<title>([^<]*)<\/title>/i.exec(html) || [])[1] || 'không có tiêu đề';
+        throw new DriveError(`Google trả về trang lạ thay vì file ("${decodeEntities(title).trim().slice(0, 80)}"), sẽ thử lại.`, { retryable: true });
       }
       const params = {};
       for (const m of form[2].matchAll(/<input[^>]+name="([^"]+)"[^>]+value="([^"]*)"/gi)) params[m[1]] = m[2];

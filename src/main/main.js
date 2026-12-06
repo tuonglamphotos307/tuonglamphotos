@@ -459,6 +459,7 @@ function registerIpc() {
   handle('auth:status', () => auth.status());
   handle('auth:login', async () => {
     const s = await auth.login();
+    queue.wakeWaiting(); // downloads waiting out Google's anonymous limit can go through the account now
     if (win) {
       if (win.isMinimized()) win.restore();
       win.focus();

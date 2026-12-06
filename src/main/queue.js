@@ -9,7 +9,7 @@ const crypto = require('crypto');
 //   queued -> running -> done | skipped | error
 //   queued/running -> paused -> queued
 //   any unfinished -> canceled
-const MAX_COOLDOWNS = 12; // about 9 hours of waiting in total
+const MAX_COOLDOWNS = 20; // about 8 hours of waiting in total
 const FINISHED = new Set(['done', 'skipped', 'canceled']);
 const ACTIVE = new Set(['queued', 'running']);
 
@@ -230,9 +230,9 @@ class TransferQueue extends EventEmitter {
         // pause() / cancel() already set the final status.
         this._set(task, { speed: 0, eta: null });
       } else if (err && err.cooldown && (task.cooldowns || 0) < MAX_COOLDOWNS) {
-        // Google is rate limiting: wait it out (5, 10, 20, 40, then 60 min) instead of failing.
+        // Google is rate limiting: wait it out (2, 4, 8, 16, then 30 min) instead of failing.
         const cooldowns = (task.cooldowns || 0) + 1;
-        const wait = Math.max(err.waitMs || 0, Math.min(60, 5 * 2 ** (cooldowns - 1)) * 60_000);
+        const wait = Math.max(err.waitMs || 0, Math.min(30, 2 * 2 ** (cooldowns - 1)) * 60_000);
         const at = new Date(Date.now() + wait);
         const hhmm = `${String(at.getHours()).padStart(2, '0')}:${String(at.getMinutes()).padStart(2, '0')}`;
         this._set(task, { status: 'queued', cooldowns, notBefore: Date.now() + wait, speed: 0, eta: null, note: `${err.message}, tự tải tiếp lúc ${hhmm}` });
@@ -269,6 +269,14 @@ class TransferQueue extends EventEmitter {
   resume(ids) {
     for (const t of this._ids(ids)) {
       if (t.status === 'paused' || t.status === 'error') this._set(t, { status: 'queued', notBefore: 0, error: null });
+    }
+    this._schedule();
+  }
+
+  // Starts tasks that are waiting out a Google limit right away (e.g. after signing in).
+  wakeWaiting() {
+    for (const t of this.tasks.values()) {
+      if (t.status === 'queued' && t.cooldowns) this._set(t, { notBefore: 0, cooldowns: 0, note: null });
     }
     this._schedule();
   }
