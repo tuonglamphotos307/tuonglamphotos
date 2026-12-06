@@ -22,6 +22,50 @@ const PAGE = (title, msg) => `<!doctype html><meta charset="utf-8"><title>${titl
 <body style="font-family:system-ui;background:#0f1412;color:#e6ece9;display:grid;place-items:center;height:100vh;margin:0">
 <div style="text-align:center"><h2 style="color:#3ddc97">${title}</h2><p>${msg}</p></div></body>`;
 
+// Google's error page URL carries the reason as a small protobuf: field 1 = error code, field 2 = message.
+function decodeAuthError(b64) {
+  const buf = Buffer.from(b64.replace(/-/g, '+').replace(/_/g, '/'), 'base64');
+  const out = {};
+  for (let i = 0; i < buf.length - 1; ) {
+    const tag = buf[i];
+    const len = buf[i + 1];
+    if ((tag & 7) !== 2 || i + 2 + len > buf.length) break;
+    const field = tag >> 3;
+    const text = buf.slice(i + 2, i + 2 + len).toString('utf8');
+    if (field === 1) out.code = text;
+    if (field === 2) out.message = text;
+    i += 2 + len;
+  }
+  return out;
+}
+
+function explainAuthError({ code = '', message = '' }) {
+  const raw = [code, message].filter(Boolean).join(': ');
+  let hint;
+  if (code === 'invalid_client') hint = 'Google không tìm thấy khoá (Client ID) này, có thể nó đã bị xoá. Hãy tạo client mới loại "Desktop app".';
+  else if (code === 'invalid_request' || code === 'redirect_uri_mismatch') hint = 'Khoá này không phải loại "Desktop app" nên Google không cho app máy tính đăng nhập. Hãy tạo client mới, chọn Application type = Desktop app.';
+  else if (code === 'org_internal') hint = 'Project Google đang đặt "Internal": chỉ tài khoản trong tổ chức mới đăng nhập được. Đổi sang "External" trong Google Auth Platform → Audience.';
+  else if (/disabled|deleted/i.test(raw)) hint = 'Khoá hoặc project Google này đã bị tắt/xoá. Hãy tạo client mới loại "Desktop app".';
+  else hint = 'Google từ chối khoá này.';
+  const err = new Error(`${hint} (Google báo: ${raw || 'không rõ'})`);
+  err.code = 'BAD_CLIENT';
+  return err;
+}
+
+// Returns an Error when Google would show its error page for this sign-in URL, else null.
+// Network problems return null: the browser will show whatever is wrong.
+async function checkAuthUrl(url) {
+  try {
+    const res = await fetch(url, { redirect: 'manual', signal: AbortSignal.timeout(8000) });
+    const loc = res.headers.get('location') || '';
+    if (!/\/signin\/oauth\/error/.test(loc)) return null;
+    const enc = new URL(loc).searchParams.get('authError');
+    return explainAuthError(enc ? decodeAuthError(enc) : {});
+  } catch {
+    return null;
+  }
+}
+
 class Auth {
   // crypto: { encrypt(string) -> Buffer, decrypt(Buffer) -> string } (Electron safeStorage in the app)
   constructor({ dir, settings, openExternal, crypto: box }) {
@@ -142,7 +186,12 @@ class Auth {
           access_type: 'offline',
           prompt: 'consent',
         });
-        this.openExternal(`${AUTH_URL}?${params}`);
+        const authUrl = `${AUTH_URL}?${params}`;
+        // Ask Google first: a bad client gets a readable reason here instead of a dead-end page in the browser.
+        checkAuthUrl(authUrl).then((problem) => {
+          if (problem) finish(problem);
+          else this.openExternal(authUrl);
+        });
       });
     });
 
@@ -248,4 +297,4 @@ class Auth {
   }
 }
 
-module.exports = { Auth };
+module.exports = { decodeAuthError, explainAuthError, checkAuthUrl, Auth };

@@ -171,3 +171,42 @@ test('remove drops any task, including a running or stuck one, and cleans up its
   await wait(50);
   assert.equal(gates.size, 1, 'nothing new starts after the list is cleared');
 });
+
+test('when Google rate limits, the task waits and retries later instead of failing', async () => {
+  let calls = 0;
+  const q = new TransferQueue({
+    runners: {
+      download: async () => {
+        calls++;
+        if (calls === 1) throw Object.assign(new Error('Google tạm giới hạn lượt tải'), { cooldown: true });
+      },
+    },
+    getConcurrency: () => 1,
+  });
+  const [a] = q.add([{ type: 'download', name: 'a' }]);
+  await until(() => q.tasks.get(a.id).cooldowns === 1);
+  const t = q.tasks.get(a.id);
+  assert.equal(t.status, 'queued');
+  assert.match(t.note, /tự tải tiếp lúc \d\d:\d\d/);
+  assert.ok(t.notBefore - Date.now() > 4 * 60_000, 'waits minutes, not seconds');
+  t.notBefore = 0; // skip the wait
+  q._schedule();
+  await until(() => q.tasks.get(a.id).status === 'done');
+  q.cancel('all');
+});
+
+test('files found inside a folder keep the folder task\'s "file already exists" choice', async () => {
+  const seen = {};
+  const q = new TransferQueue({
+    runners: {
+      download: async (task, ctx) => {
+        seen[task.name] = task.conflict;
+        if (task.name === 'folder') ctx.enqueue([{ type: 'download', name: 'child' }]);
+      },
+    },
+    getConcurrency: () => 1,
+  });
+  q.add([{ type: 'download', name: 'folder', conflict: 'overwrite' }]);
+  await until(() => 'child' in seen);
+  assert.equal(seen.child, 'overwrite');
+});

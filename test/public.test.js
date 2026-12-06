@@ -141,15 +141,15 @@ function publicDrive({ honourRange }) {
   };
 }
 
-test('a large public file is fetched over several connections', { timeout: 60000 }, async () => {
+test('a large public file is fetched over 2 connections (Google counts each one as a download)', { timeout: 60000 }, async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dd-pub-'));
   const drive = publicDrive({ honourRange: true });
   const { runners } = createRunners({ drive, settings: bigSettings });
   const task = { type: 'download', public: true, fileId: 'F', name: 'F', destDir: dir };
   const r = await runners.download(task, ctxFor(task));
-  assert.match(r.note, /4 kết nối/);
+  assert.match(r.note, /2 kết nối/);
   assert.ok(fs.readFileSync(path.join(dir, 'big.bin')).equals(BIG));
-  assert.ok(drive.calls.filter(([, e]) => e != null).length >= 4, 'ranged requests were used');
+  assert.ok(drive.calls.filter(([, e]) => e != null).length >= 2, 'ranged requests were used');
 });
 
 test('public download falls back to one stream when Google ignores Range', { timeout: 60000 }, async () => {
@@ -160,4 +160,24 @@ test('public download falls back to one stream when Google ignores Range', { tim
   await runners.download(task, ctxFor(task));
   assert.equal(task.noSegments, true);
   assert.ok(fs.readFileSync(path.join(dir, 'big.bin')).equals(BIG));
+});
+
+test('a file that already exists is skipped, overwritten or kept beside the new one, as chosen', async () => {
+  const drive = {
+    publicProbe: async () => ({ name: 'a.jpg', size: 3 }),
+    publicMedia: async () => new Response('NEW', { headers: { 'content-type': 'image/jpeg', 'content-length': '3', 'content-disposition': 'attachment; filename="a.jpg"' } }),
+  };
+  const { runners } = createRunners({ drive, settings });
+  const run = async (conflict) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dd-pub-'));
+    fs.writeFileSync(path.join(dir, 'a.jpg'), 'OLD');
+    const task = { type: 'download', public: true, fileId: ID3, name: 'a.jpg', destDir: dir, conflict };
+    const r = await runners.download(task, ctxFor(task));
+    return { r, files: fs.readdirSync(dir).sort().map((f) => `${f}=${fs.readFileSync(path.join(dir, f), 'utf8')}`) };
+  };
+  const skip = await run('skip');
+  assert.equal(skip.r.status, 'skipped');
+  assert.deepEqual(skip.files, ['a.jpg=OLD']);
+  assert.deepEqual((await run('overwrite')).files, ['a.jpg=NEW']);
+  assert.deepEqual((await run('rename')).files, ['a (1).jpg=NEW', 'a.jpg=OLD']);
 });

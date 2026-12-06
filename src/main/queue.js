@@ -9,6 +9,7 @@ const crypto = require('crypto');
 //   queued -> running -> done | skipped | error
 //   queued/running -> paused -> queued
 //   any unfinished -> canceled
+const MAX_COOLDOWNS = 12; // about 9 hours of waiting in total
 const FINISHED = new Set(['done', 'skipped', 'canceled']);
 const ACTIVE = new Set(['queued', 'running']);
 
@@ -217,7 +218,7 @@ class TransferQueue extends EventEmitter {
         this._set(task, { transferred, speed, eta, attempts, ...(size !== undefined ? { size } : {}) });
       },
       update: (patch) => this._set(task, patch),
-      enqueue: (specs) => this.add(specs.map((s) => ({ parentTask: task.id, ...s })), { after: task.id }),
+      enqueue: (specs) => this.add(specs.map((s) => ({ parentTask: task.id, ...(task.conflict ? { conflict: task.conflict } : {}), ...s })), { after: task.id }),
     };
 
     try {
@@ -228,12 +229,20 @@ class TransferQueue extends EventEmitter {
       if (controller.signal.aborted) {
         // pause() / cancel() already set the final status.
         this._set(task, { speed: 0, eta: null });
+      } else if (err && err.cooldown && (task.cooldowns || 0) < MAX_COOLDOWNS) {
+        // Google is rate limiting: wait it out (5, 10, 20, 40, then 60 min) instead of failing.
+        const cooldowns = (task.cooldowns || 0) + 1;
+        const wait = Math.max(err.waitMs || 0, Math.min(60, 5 * 2 ** (cooldowns - 1)) * 60_000);
+        const at = new Date(Date.now() + wait);
+        const hhmm = `${String(at.getHours()).padStart(2, '0')}:${String(at.getMinutes()).padStart(2, '0')}`;
+        this._set(task, { status: 'queued', cooldowns, notBefore: Date.now() + wait, speed: 0, eta: null, note: `${err.message}, tự tải tiếp lúc ${hhmm}` });
       } else if (err && err.retryable && task.attempts < this.getMaxRetries()) {
         const attempts = task.attempts + 1;
         const delay = Math.min(60_000, 2000 * 2 ** (attempts - 1));
         this._set(task, { status: 'queued', attempts, notBefore: Date.now() + delay, speed: 0, eta: null, note: `Thử lại lần ${attempts}: ${err.message}` });
       } else {
-        this._set(task, { status: 'error', error: (err && err.message) || String(err), speed: 0, eta: null });
+        const msg = err && err.cooldown ? 'Google vẫn giới hạn lượt tải file này sau nhiều giờ chờ. Bấm Thử lại sau, hoặc kết nối Google rồi thử lại.' : (err && err.message) || String(err);
+        this._set(task, { status: 'error', error: msg, speed: 0, eta: null });
       }
     } finally {
       this.live.delete(task.id);
@@ -267,7 +276,7 @@ class TransferQueue extends EventEmitter {
   retry(ids) {
     for (const t of this._ids(ids)) {
       if (t.status === 'error' || t.status === 'canceled' || t.status === 'skipped') {
-        this._set(t, { status: 'queued', attempts: 0, notBefore: 0, error: null, note: null });
+        this._set(t, { status: 'queued', attempts: 0, cooldowns: 0, notBefore: 0, error: null, note: null });
       }
     }
     this._schedule();

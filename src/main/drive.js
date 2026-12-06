@@ -87,11 +87,14 @@ function parsePublicFolder(html) {
 }
 
 class DriveError extends Error {
-  constructor(message, { status = 0, reason = '', retryable = false } = {}) {
+  // cooldown: Google is rate limiting; the queue waits (waitMs or a growing delay) and tries again.
+  constructor(message, { status = 0, reason = '', retryable = false, cooldown = false, waitMs = 0 } = {}) {
     super(message);
     this.status = status;
     this.reason = reason;
     this.retryable = retryable;
+    this.cooldown = cooldown;
+    this.waitMs = waitMs;
   }
 }
 
@@ -148,12 +151,13 @@ async function errorFromResponse(res) {
     // ignore body read errors
   }
   const retryable = res.status === 429 || res.status >= 500 || (res.status === 403 && RETRYABLE_REASONS.has(reason));
-  return new DriveError(friendlyMessage(res.status, reason, message), { status: res.status, reason, retryable });
+  const cooldown = reason === 'downloadQuotaExceeded';
+  return new DriveError(friendlyMessage(res.status, reason, message), { status: res.status, reason, retryable, cooldown });
 }
 
 function friendlyMessage(status, reason, fallback) {
   if (status === 404) return 'Không tìm thấy file hoặc anh không có quyền truy cập.';
-  if (reason === 'downloadQuotaExceeded') return 'File đã vượt giới hạn lượt tải của Google. Thử lại sau 24 giờ.';
+  if (reason === 'downloadQuotaExceeded') return 'Google tạm giới hạn lượt tải file này';
   if (reason === 'cannotDownloadAbusiveFile') return 'Google đánh dấu file có thể chứa mã độc.';
   if (reason === 'storageQuotaExceeded') return 'Drive đã hết dung lượng lưu trữ.';
   if (reason === 'rateLimitExceeded' || reason === 'userRateLimitExceeded' || status === 429) return 'Google đang giới hạn tốc độ, sẽ thử lại.';
@@ -405,7 +409,7 @@ class DriveClient {
       const form = /<form[^>]+id="download-form"[^>]+action="([^"]+)"[^>]*>([\s\S]*?)<\/form>/i.exec(html);
       if (!form) {
         if (/quota|too many users/i.test(html)) {
-          throw new DriveError('File đã vượt giới hạn lượt tải của Google. Đăng nhập rồi thử lại, hoặc thử sau 24 giờ.', { reason: 'downloadQuotaExceeded' });
+          throw new DriveError('Google tạm giới hạn lượt tải', { reason: 'downloadQuotaExceeded', cooldown: true });
         }
         throw new DriveError('File không được chia sẻ công khai. Hãy kết nối Google Drive để tải.', { status: 403 });
       }

@@ -495,7 +495,12 @@ function registerIpc() {
     return files.map((f) => ({ ...f, size: f.size != null ? Number(f.size) : null, isFolder: f.mimeType === FOLDER_MIME }));
   });
   handle('clipboard:read', () => clipboard.readText());
-  handle('transfer:download', ({ items, destDir }) => queue.add(downloadSpecsFor(items, destDir)).length);
+  handle('transfer:download', ({ items, destDir, conflict }) => {
+    const specs = downloadSpecsFor(items, destDir);
+    // The choice made in the download dialog sticks to these tasks (and the files found inside folders).
+    if (['rename', 'skip', 'overwrite'].includes(conflict)) for (const s of specs) s.conflict = conflict;
+    return queue.add(specs).length;
+  });
 
   handle('transfer:upload', ({ paths, parent }) => {
     const specs = paths.map((p) => uploadSpec(p, fs.statSync(p).isDirectory(), parent));

@@ -16,6 +16,8 @@ const PART_EXT = '.drivedock-part';
 const PROGRESS_INTERVAL_MS = 200;
 // Files at least this big are fetched over several connections (Settings → connectionsPerFile).
 const SEGMENTED_MIN_SIZE = 16 * 1024 * 1024;
+// How long every public download waits after Google answers "quota exceeded".
+const PUBLIC_HOLD_MS = 5 * 60 * 1000;
 
 const MIME_BY_EXT = {
   '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png', '.gif': 'image/gif', '.webp': 'image/webp',
@@ -292,9 +294,26 @@ function createRunners({ drive, settings }) {
     return { note };
   }
 
+  // When Google starts refusing public downloads ("quota exceeded"), every other public file is
+  // held back too: hammering Google only makes the block last longer.
+  let publicHoldUntil = 0;
+
   async function downloadPublic(task, ctx) {
     if (task.isFolder) return scanPublicFolder(task, ctx);
-    const connections = settings.get('connectionsPerFile') || 1;
+    if (Date.now() < publicHoldUntil) {
+      throw new DriveError('Google tạm giới hạn lượt tải', { reason: 'downloadQuotaExceeded', cooldown: true, waitMs: publicHoldUntil - Date.now() });
+    }
+    try {
+      return await downloadPublicFile(task, ctx);
+    } catch (err) {
+      if (err && err.cooldown) publicHoldUntil = Math.max(publicHoldUntil, Date.now() + PUBLIC_HOLD_MS);
+      throw err;
+    }
+  }
+
+  async function downloadPublicFile(task, ctx) {
+    // Google counts every Range request of a public file as a download, so use at most 2 at once.
+    const connections = Math.min(2, settings.get('connectionsPerFile') || 1);
     const publicRange = (o) => drive.publicMedia(task.fileId, { resourceKey: task.resourceKey, ...o });
     const segmentedOpts = { drive, connections, markRetryable, throttle: limitDown, media: publicRange };
 

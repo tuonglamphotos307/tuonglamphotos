@@ -312,6 +312,7 @@ kbd { font: 500 11px var(--f-mono); color: var(--muted); padding: 2px 6px; borde
 .tr .sz { color: var(--muted); font: 400 11.5px var(--f-mono); white-space: nowrap; }
 .tr.info { color: var(--muted); font-size: 12px; }
 .tr.info.err { color: var(--warn); height: auto; padding-block: 8px; white-space: normal; }
+.help.error-box { background: var(--danger-soft); color: var(--danger); border-left-color: var(--danger); margin-bottom: 12px; }
 details.publisher { margin-top: 14px; border: 1px solid var(--line); border-radius: 12px; padding: 10px 14px; }
 details.publisher summary { cursor: pointer; font-weight: 600; color: var(--ink-2); }
 details.publisher[open] summary { margin-bottom: 8px; }

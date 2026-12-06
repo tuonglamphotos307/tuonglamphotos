@@ -619,6 +619,13 @@ function openLinkModal(prefill = '') {
           <button class="btn" id="lk-pick">Chọn…</button>
         </div>
       </label>
+      <label class="field"><span>Nếu trong thư mục đã có file trùng tên</span>
+        <select class="select" id="lk-conflict">
+          <option value="skip">Bỏ qua, không tải lại file đó</option>
+          <option value="overwrite">Chép đè lên file cũ</option>
+          <option value="rename">Giữ cả hai: lưu bản mới thành “tên (1).jpg”</option>
+        </select>
+      </label>
     </div>
     <div class="modal-foot">
       <small id="lk-note" style="color:var(--muted)"></small>
@@ -759,6 +766,7 @@ function openLinkModal(prefill = '') {
   text.addEventListener('keydown', (e) => {
     if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !go.disabled) go.click();
   });
+  $('#lk-conflict', modal).value = S.settings.conflict || 'rename';
   $('#lk-pick', modal).onclick = async () => {
     const p = await api.pickFolder(dest.value || undefined);
     if (p) dest.value = p;
@@ -771,8 +779,9 @@ function openLinkModal(prefill = '') {
     if (!target) return toast('Chọn thư mục lưu trước đã.', 'error');
     if (!items.length) return;
     try {
-      const n = await api.transfer.download(items, target);
-      S.settings = await api.settings.set({ defaultDownloadDir: target });
+      const conflict = $('#lk-conflict', modal).value;
+      const n = await api.transfer.download(items, target, conflict);
+      S.settings = await api.settings.set({ defaultDownloadDir: target, conflict });
       renderDest();
       close();
       toast(`Đã thêm ${n} mục vào hàng đợi. Lưu vào ${target}`, 'ok');
@@ -996,14 +1005,16 @@ function openSettings() {
 // ======================================================================= account
 
 // One-time Google setup. Skipped entirely when the app was built with its own OAuth client (src/main/oauth-client.js).
-async function openGoogleSetup() {
+// problem: why the current Google client does not work (shown above the steps, which open by default).
+async function openGoogleSetup(problem) {
   const { modal, close } = openModal(`
     <div class="modal-head"><span class="pane-icon" data-icon="cloud"></span>
-      <div><h3>Bản này chưa gắn khoá Google</h3>
+      <div><h3>${problem ? 'Khoá Google hiện tại không dùng được' : 'Bản này chưa gắn khoá Google'}</h3>
       <p><b>Tải link công khai thì không cần kết nối</b>: dán link vào tab Tải xuống từ link là xong.</p></div></div>
     <div class="modal-body">
+      ${problem ? `<div class="help error-box">${esc(problem)}</div>` : ''}
       <p class="help">Google chỉ cho ứng dụng mở trang đăng nhập khi ứng dụng có "khoá" riêng. Người phát hành app gắn khoá <b>một lần</b>; từ đó mọi người chỉ bấm <b>Kết nối</b>, trình duyệt (Chrome, Edge, Firefox…) tự mở trang của Google, bấm <b>Cho phép</b> là xong, không phải điền gì.</p>
-      <details class="publisher">
+      <details class="publisher"${problem ? ' open' : ''}>
       <summary>Tôi là người phát hành: gắn khoá (khoảng 5 phút, làm một lần)</summary>
       <ol class="steps">
         <li>Mở <a data-url="https://console.cloud.google.com/projectcreate">Google Cloud</a>, đăng nhập và tạo một project (tên gì cũng được).</li>
@@ -1071,7 +1082,9 @@ async function connect(btn) {
     toast(`Đã kết nối ${S.auth.user?.emailAddress || 'Google Drive'}.`, 'ok');
     afterAuthChange();
   } catch (e) {
-    toast(e.message, 'error');
+    const m = /(Khoá|Google không tìm thấy|Project Google|Google từ chối)[\s\S]*Google báo:[\s\S]*\)/.exec(e.message || '');
+    if (m) openGoogleSetup(m[0]);
+    else toast(e.message, 'error');
   } finally {
     if (btn && btn.isConnected) {
       btn.disabled = false;

@@ -51,7 +51,7 @@ contextBridge.exposeInMainWorld('api', {
     onCaptured: on('links:captured'),
   },
   transfer: {
-    download: (items, destDir) => call('transfer:download', { items, destDir }),
+    download: (items, destDir, conflict) => call('transfer:download', { items, destDir, conflict }),
     upload: (paths, parent) => call('transfer:upload', { paths, parent }),
   },
   schedule: {
